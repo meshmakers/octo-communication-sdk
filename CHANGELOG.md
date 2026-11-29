@@ -7,6 +7,9 @@ collect under `Unreleased` until the next communication release train.
 
 ### Added
 
+- `AdapterOptions.AssetRepositoryServicesUri` (AB#9563, env `OCTO_ADAPTER__ASSETREPOSITORYSERVICESURI`): optional base
+  URI of the asset repository, no default. The mesh adapter's `DeployPipeline@1` deploys through the CK method
+  `Pipeline.Deploy-1` when it is set and keeps the REST call while it is empty. Unset stays a supported state.
 - The pipeline runtime names the caller of runtime-entity reads (AB#9824): `EtlDataOrchestrator` opens a
   `RuntimeReadScope` execution scope (tenant, pipeline rtId, data flow rtId, execution id) per execution, and the
   orchestrator and `ChildNodeBase` (ForEach, For, If, Switch, Group, ...) open a node scope (node type, node path)

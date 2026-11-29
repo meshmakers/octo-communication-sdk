@@ -94,7 +94,21 @@ public class AdapterOptions
     ///     Gets or sets the communication controller services uri
     /// </summary>
     public string? CommunicationControllerServicesUri { get; set; }
-    
+
+    /// <summary>
+    ///     Base URI of the asset repository services (AB#9563), e.g. <c>https://assets.example.com/</c>; the adapter calls the
+    ///     CK methods of <c>System.Communication</c> through its GraphQL endpoint
+    ///     (<c>{AssetRepositoryServicesUri}tenants/{tenantId}/graphql</c>). Optional and without default
+    ///     (env <c>OCTO_ADAPTER__ASSETREPOSITORYSERVICESURI</c>).
+    /// </summary>
+    /// <remarks>
+    ///     🔴 <b>Unset is a supported state.</b> While it is empty, the mesh adapter's <c>DeployPipeline@1</c> node keeps the
+    ///     REST call of the communication controller exactly as before; once it is set for an adapter, that adapter deploys
+    ///     through the CK method <c>System.Communication/Pipeline.Deploy-1</c>. The switch is per adapter, there is no
+    ///     global flag. The communication operator renders the value from the cluster's asset repository URL.
+    /// </remarks>
+    public string? AssetRepositoryServicesUri { get; set; }
+
     /// <summary>
     ///     Gets or sets a value indicating whether the adapter should ignore certificate validation
     /// </summary>
