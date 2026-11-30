@@ -13,6 +13,7 @@ src/
 │                               (was Sdk.Common/EtlDataPipeline + Sdk.Common/Services)
 ├── Sdk.CommunicationAdapter/ — Generic Host + DI bootstrap for hosting adapters
 ├── Sdk.Plug.Simulation/      — sample simulation adapter
+├── Sdk.PostgreSqlNodes/      — pipeline nodes that write to external PostgreSQL databases
 └── Sdk.SimulationNodes/      — pipeline-node implementations for simulation
 ```
 

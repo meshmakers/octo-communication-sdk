@@ -37,6 +37,7 @@
              via NuGet PackageRef). -->
         <ProjectReference Include="..\..\src\Sdk.Adapters\Sdk.Adapters.csproj" />
         <ProjectReference Include="..\..\src\Sdk.Pipeline\Sdk.Pipeline.csproj" />
+        <ProjectReference Include="..\..\src\Sdk.PostgreSqlNodes\Sdk.PostgreSqlNodes.csproj" />
         <PackageReference Include="Meshmakers.Octo.Sdk.Common" Version="$(OctoCoreLibVersion)" />
     </ItemGroup>
 

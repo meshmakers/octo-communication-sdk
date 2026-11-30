@@ -22,6 +22,7 @@ repositories need no source change beyond a package reference.
 | `src/Sdk.CommunicationAdapter` | `Meshmakers.Octo.Sdk.CommunicationAdapter` | The `System.Sdk` CK model and the adapter contracts that go with it. |
 | `src/Sdk.Common.Web` | `Meshmakers.Octo.Sdk.Common.Web` | ASP.NET Core hosting for sockets and plugs. |
 | `src/Sdk.SimulationNodes` | `Meshmakers.Octo.Sdk.SimulationNodes` | Simulation pipeline nodes and their generators. |
+| `src/Sdk.PostgreSqlNodes` | `Meshmakers.Octo.Sdk.PostgreSqlNodes` | Pipeline nodes that write to external PostgreSQL databases; the only project that references Npgsql. |
 | `src/Sdk.Plug.Simulation` | *(executable)* | The plug-simulation service; publishes its own Helm chart. |
 
 `samples/` holds `Sdk.Plugs.Sample` and `Sdk.Socket.WebSample`; neither is packaged.
@@ -39,6 +40,7 @@ repositories need no source change beyond a package reference.
 | `src/Sdk.Pipeline/EtlDataPipeline/Nodes/**`, `src/Sdk.Pipeline/EtlDataPipeline/DefaultPipelineLogger.cs` | `docs/nodes.md` |
 | `src/Sdk.Pipeline/EtlDataPipeline/**`, `tests/Sdk.Common.PipelineParityTests/**` | `docs/pipeline-data-flow.md` |
 | `src/Sdk.Adapters/{AdapterPool*,HubRegistration*}.cs`, `**/PipelineRegistryService.cs`, `tests/**/AdapterPool*` | `docs/pool-member-recovery.md` |
+| `src/Sdk.PostgreSqlNodes/**`, `tests/Sdk.Common.Tests/PostgreSql/**` | `docs/postgresql-write.md` |
 | `src/Sdk.Pipeline/EtlDataPipeline/PipelineSecretValues.cs`, `src/Sdk.Pipeline/EtlDataPipeline/Nodes/**` | `docs/secret-values-in-pipelines.md` |
 | `src/Sdk.Pipeline/Services/{*TenantScope*,IAdapterLeaseScope}.cs`, `src/Sdk.Adapters/Configure*AdapterTenantId.cs`, `tests/**/TenantIsolation/**` | `docs/tenant-isolation.md` |
 | `src/Sdk.Pipeline/EtlDataPipeline/Configuration/NodeExecutionClassAttribute.cs`, `src/Sdk.Pipeline/EtlDataPipeline/Nodes/Triggers/**` | `docs/trigger-execution.md` |

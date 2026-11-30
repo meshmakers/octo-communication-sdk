@@ -18,6 +18,9 @@ applies_to: src/Sdk.Pipeline/EtlDataPipeline/Nodes/**, src/Sdk.Pipeline/EtlDataP
 Domain nodes (entity CRUD, stream data, HTTP, files, PDF, mail, …) live in `octo-mesh-adapter`, not
 here.
 
+`PostgreSqlWrite@1` is in the package `Meshmakers.Octo.Sdk.PostgreSqlNodes`, which an adapter adds with
+`AddPostgreSqlNodes()`: see `postgresql-write.md`.
+
 ## `DateTime@1` time zone operations
 
 Operation ordinals are persisted in deployed pipelines and the generated schema maps names onto them,
