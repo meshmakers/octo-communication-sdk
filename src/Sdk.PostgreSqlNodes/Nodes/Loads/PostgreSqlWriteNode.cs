@@ -15,7 +15,8 @@ namespace Meshmakers.Octo.Sdk.PostgreSqlNodes.Nodes.Loads;
 /// </summary>
 /// <remarks>
 /// A row value or the password leaves the process only as a bound parameter or as connection credential of the
-/// configured database: never in a log line, a dry-run intent or an error text.
+/// configured database: never in a log line, a dry-run intent or an error text. The limits for the constraint name in
+/// an error text are in docs/postgresql-write.md.
 /// </remarks>
 /// <param name="next">Next node in the pipeline</param>
 /// <param name="etlContext">The ETL context</param>

@@ -28,8 +28,8 @@ public interface IPostgreSqlBatchWriter
     /// <param name="settings">Connection settings</param>
     /// <param name="batch">The rows</param>
     /// <param name="cancellationToken">Cancellation token</param>
-    /// <exception cref="PostgreSqlWriteException">The batch failed; the message holds no value of the batch and no
-    /// credential</exception>
+    /// <exception cref="PostgreSqlWriteException">The batch failed; the message holds no credential and is built
+    /// without row values, within the limits stated in docs/postgresql-write.md</exception>
     Task WriteAsync(PostgreSqlServerSettings settings, PostgreSqlBatch batch,
         CancellationToken cancellationToken = default);
 }
