@@ -87,6 +87,35 @@ public class PostgreSqlErrorsTests
         Assert.EndsWith("the batch was rolled back, no row was written", refused.Message);
     }
 
+    [Theory]
+    [InlineData("08006")]
+    [InlineData("08P01")]
+    [InlineData("40003")]
+    [InlineData("57P01")]
+    [InlineData("57P02")]
+    [InlineData("57P03")]
+    public void LostBackendReportedDuringCommit_SaysThatTheOutcomeIsUnknown(string state)
+    {
+        var commit = PostgreSqlErrors.Translate(Server(state), PostgreSqlWritePhase.Commit, Batch, null);
+        var write = PostgreSqlErrors.Translate(Server(state), PostgreSqlWritePhase.Write, Batch, null);
+
+        Assert.EndsWith("it is unknown whether the batch was committed", commit.Message);
+        Assert.EndsWith("the batch was rolled back, no row was written", write.Message);
+    }
+
+    [Theory]
+    [InlineData("abcd", "x_abcd", false)]
+    [InlineData("abc", "abc", false)]
+    [InlineData("a", "customer_name_key", true)]
+    public void ConstraintNameWithAValue_IsLeftOut_AShortValueOnlyAsTheWholeName(string value, string constraint,
+        bool named)
+    {
+        var error = PostgreSqlErrors.Translate(Server("23514", constraint: constraint), PostgreSqlWritePhase.Write,
+            new PostgreSqlBatch("INSERT", ["id"], [[value]]), null);
+
+        Assert.Equal(named, error.Message.Contains(constraint, StringComparison.Ordinal));
+    }
+
     private static PostgresException Server(string state, string? column = null, string? constraint = null)
     {
         return new PostgresException($"duplicate {RowValue}", "ERROR", "ERROR", state,

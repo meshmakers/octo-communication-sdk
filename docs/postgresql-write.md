@@ -73,8 +73,11 @@ Errors are `PostgreSqlWriteException` and are rebuilt from known-safe parts: SQL
 `MessageText`, `Detail`, `Hint` or `Where` of a `PostgresException`, nor the exception as inner exception:
 PostgreSQL quotes values in them (`invalid input syntax for type integer: "abc"`) and `EtlDataOrchestrator` logs the
 whole chain. A trigger can put values even into SQLSTATE, column and constraint, so an unknown SQLSTATE, a
-foreign column name and a constraint name that contains a value of the batch are left out. When the connection is lost
-during the commit the error says that the outcome is unknown.
+foreign column name and a constraint name that contains a value of the batch are left out. Two limits of that filter: a
+value shorter than four characters is found only when it is the whole constraint name (one-character values are part of
+almost every name), and a value that is not in the batch, such as one a trigger reads from another table, is not covered.
+When the connection is lost during the commit, or the server reports that with class 08, 40003 or 57P01 to 57P03 (a
+connection pooler that lost its backend), the error says that the outcome is unknown.
 
 Errors that do not come from the server are named by kind: `network error <code>`, `timeout`, `TLS handshake or
 certificate validation failed`, otherwise `client error <exception type>`. A server without TLS answers `Require` and

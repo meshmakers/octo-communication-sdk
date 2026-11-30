@@ -3,6 +3,7 @@ using System.Text.Json.Nodes;
 using Meshmakers.Octo.Communication.Contracts.DataTransferObjects;
 using Meshmakers.Octo.ConstructionKit.Contracts;
 using Meshmakers.Octo.Sdk.Common.EtlDataPipeline;
+using Meshmakers.Octo.Sdk.Common.EtlDataPipeline.Configuration;
 using Meshmakers.Octo.Sdk.Common.EtlDataPipeline.Configuration.DependencyInjection;
 using Meshmakers.Octo.Sdk.Common.EtlDataPipeline.Configuration.Serializer;
 using Meshmakers.Octo.Sdk.Common.EtlDataPipeline.Debugger;
@@ -46,10 +47,14 @@ internal sealed class PostgreSqlPipelineHarness : IDisposable
     /// <summary>Everything logged so far, of every category and level, exceptions included.</summary>
     public string Logs => string.Join('\n', _logs.Lines);
 
-    public async Task<Outcome> RunAsync(string yaml, JsonNode? data, bool dryRun = false, bool debug = false)
+    public async Task<Outcome> RunAsync(string yaml, JsonNode? data, bool dryRun = false)
     {
-        var definition = await _provider.GetRequiredService<IPipelineConfigurationSerializer>()
-            .DeserializeAsync(yaml);
+        return await RunAsync(await _provider.GetRequiredService<IPipelineConfigurationSerializer>()
+            .DeserializeAsync(yaml), data, dryRun);
+    }
+
+    public async Task<Outcome> RunAsync(NodeDefinitionRoot definition, JsonNode? data, bool dryRun = false)
+    {
         var context = new DefaultEtlContext("tenant", OctoObjectId.GenerateNewId(), Guid.NewGuid(),
             new RtEntityId("System.Communication/Pipeline", OctoObjectId.GenerateNewId()), DateTime.UtcNow, null,
             new GlobalConfiguration([
@@ -58,7 +63,7 @@ internal sealed class PostgreSqlPipelineHarness : IDisposable
                     _configuration.ToJsonString())
             ]),
             new Dictionary<string, object?>());
-        var debugger = dryRun || debug
+        var debugger = dryRun
             ? new DefaultPipelineDebugger(_provider.GetRequiredService<ILoggerFactory>())
             : null;
         debugger?.RegisterPipelineRtEntityId(context.PipelineRtEntityId, context.PipelineExecutionId);

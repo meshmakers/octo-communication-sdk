@@ -306,7 +306,7 @@ public class PostgreSqlWriteNodeTests
     }
 
     [Fact]
-    public async Task JsonDefinition_WithTypedConstants_IsRead()
+    public async Task JsonDefinition_WithTypedConstants_IsWritten()
     {
         using var harness = Harness();
         var definition = await harness.Services.GetRequiredService<IJsonPipelineConfigurationSerializer>()
@@ -316,9 +316,12 @@ public class PostgreSqlWriteNodeTests
                  "columns":[{"column":"a","value":5},{"column":"b","value":true}]}]}
                 """);
 
-        var c = Assert.IsType<PostgreSqlWriteNodeConfiguration>(Assert.Single(definition.Transformations!));
-        Assert.Equal(PostgreSqlWriteOperation.Delete, c.Operation);
-        Assert.Equal(["5", "True"], c.Columns!.Select(column => column.Value!.ToString()!));
+        var outcome = await harness.RunAsync(definition, new JsonObject());
+
+        Assert.Null(outcome.Failure);
+        var batch = Assert.Single(_written).Batch;
+        Assert.StartsWith("DELETE FROM", batch.CommandText);
+        Assert.Equal([["5", "true"]], batch.Rows);
     }
 
     [Fact]

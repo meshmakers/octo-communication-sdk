@@ -59,13 +59,18 @@ internal static class PostgreSqlErrors
         text.Append(phase switch
         {
             PostgreSqlWritePhase.Connect => "; nothing was written",
-            // The server answered: the transaction is rolled back. No answer: it may have been committed.
-            PostgreSqlWritePhase.Commit when exception is not PostgresException =>
+            // The server refused the commit: the transaction is rolled back. No answer, or one that only says that the
+            // connection is gone (a connection pooler that lost its backend): it may have been committed.
+            PostgreSqlWritePhase.Commit when exception is not PostgresException { SqlState: var state } ||
+                                             IsOutcomeUnknown(state) =>
                 "; it is unknown whether the batch was committed",
             _ => "; the batch was rolled back, no row was written"
         });
         return new PostgreSqlWriteException(text.ToString());
     }
+
+    private static bool IsOutcomeUnknown(string state) =>
+        state.StartsWith("08", StringComparison.Ordinal) || state is "40003" or "57P01" or "57P02" or "57P03";
 
     private static void AppendDatabaseError(StringBuilder text, PostgresException exception, PostgreSqlBatch batch,
         int? row)
@@ -101,6 +106,8 @@ internal static class PostgreSqlErrors
         }
     }
 
+    // Values shorter than four characters count only as the whole name: a one-character value is part of almost every
+    // constraint name, so containment would drop the name from almost every error.
     private static bool ContainsValue(PostgreSqlBatch batch, string text)
     {
         return batch.Rows.Any(values => values.Any(value => value != null &&
