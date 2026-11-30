@@ -36,3 +36,8 @@ $outputPath = "$baseOutputPath/apiReference/Sdk.SimulationNodes"
 $sourcePath = "$baseBinPath/Sdk.SimulationNodes/bin/$configuration/$frameworkVersion/Meshmakers.Octo.Sdk.SimulationNodes.dll"
 Write-Host "Creating documentation for $sourcePath, doc is generated at $outputPath"
 mmxmldoc2md $sourcePath $outputPath
+
+$outputPath = "$baseOutputPath/apiReference/Sdk.PostgreSqlNodes"
+$sourcePath = "$baseBinPath/Sdk.PostgreSqlNodes/bin/$configuration/$frameworkVersion/Meshmakers.Octo.Sdk.PostgreSqlNodes.dll"
+Write-Host "Creating documentation for $sourcePath, doc is generated at $outputPath"
+mmxmldoc2md $sourcePath $outputPath

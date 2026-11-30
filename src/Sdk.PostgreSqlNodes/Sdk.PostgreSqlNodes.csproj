@@ -1,0 +1,46 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+    <PropertyGroup>
+        <AssemblyName>Meshmakers.Octo.Sdk.PostgreSqlNodes</AssemblyName>
+        <Description>PostgreSQL pipeline nodes</Description>
+        <GeneratePackageOnBuild>true</GeneratePackageOnBuild>
+        <PackageId>Meshmakers.Octo.Sdk.PostgreSqlNodes</PackageId>
+        <RootNamespace>Meshmakers.Octo.Sdk.PostgreSqlNodes</RootNamespace>
+        <OutputType>Library</OutputType>
+        <Configurations>Debug;Release;DebugL</Configurations>
+        <Platforms>AnyCPU</Platforms>
+        <NoWarn>1701;1702;CS8002</NoWarn>
+        <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
+        <GenerateDocumentationFile>true</GenerateDocumentationFile>
+        <TargetFramework>net10.0</TargetFramework>
+    </PropertyGroup>
+
+    <ItemGroup>
+        <None Include="..\..\assets\meshmakers64.png">
+            <Pack>True</Pack>
+            <PackagePath/>
+            <Link>meshmakers64.png</Link>
+        </None>
+        <None Include="..\..\LICENSE">
+            <Pack>True</Pack>
+            <PackagePath/>
+            <Link>LICENSE</Link>
+        </None>
+    </ItemGroup>
+
+    <ItemGroup>
+      <ProjectReference Include="..\Sdk.Pipeline\Sdk.Pipeline.csproj" />
+    </ItemGroup>
+
+    <ItemGroup>
+      <!-- Same version as Meshmakers.Octo.Runtime.Engine.CrateDb, which the mesh adapter loads next to this package. -->
+      <PackageReference Include="Npgsql" Version="10.0.4" />
+    </ItemGroup>
+
+    <ItemGroup>
+        <InternalsVisibleTo Include="Sdk.Common.Tests" />
+        <InternalsVisibleTo Include="Sdk.Common.IntegrationTests" />
+        <InternalsVisibleTo Include="DynamicProxyGenAssembly2" />
+    </ItemGroup>
+
+</Project>

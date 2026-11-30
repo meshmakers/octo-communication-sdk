@@ -14,6 +14,7 @@
     <Project Path="src/Sdk.CommunicationAdapter/Sdk.CommunicationAdapter.csproj" />
     <Project Path="src/Sdk.Pipeline/Sdk.Pipeline.csproj" />
     <Project Path="src/Sdk.Plug.Simulation/Sdk.Plug.Simulation.csproj" />
+    <Project Path="src/Sdk.PostgreSqlNodes/Sdk.PostgreSqlNodes.csproj" />
     <Project Path="src/Sdk.SimulationNodes/Sdk.SimulationNodes.csproj" />
   </Folder>
   <Folder Name="/tests/">
