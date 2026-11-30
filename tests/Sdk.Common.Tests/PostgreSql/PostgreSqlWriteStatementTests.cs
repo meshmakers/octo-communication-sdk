@@ -21,7 +21,7 @@ public class PostgreSqlWriteStatementTests
         var statement = PostgreSqlWriteStatement.Build(Config());
 
         Assert.Equal(
-            "INSERT INTO \"sales\".\"customer\" (\"id\", \"tenant\", \"name\") VALUES ($1, $2, CAST($3 AS text)) " +
+            "INSERT INTO \"sales\".\"customer\" AS \"target\" (\"id\", \"tenant\", \"name\") VALUES ($1, $2, CAST($3 AS text)) " +
             "ON CONFLICT (\"id\", \"tenant\") DO UPDATE SET \"name\" = EXCLUDED.\"name\"",
             statement.CommandText);
     }
@@ -34,8 +34,19 @@ public class PostgreSqlWriteStatementTests
             Table = "customer", KeyColumns = ["id"], Columns = [new PostgreSqlWriteColumn { Column = "id", ValuePath = "$.id" }]
         });
 
-        Assert.Equal("INSERT INTO \"customer\" (\"id\") VALUES ($1) ON CONFLICT (\"id\") DO NOTHING",
+        Assert.Equal("INSERT INTO \"customer\" AS \"target\" (\"id\") VALUES ($1) ON CONFLICT (\"id\") DO NOTHING",
             statement.CommandText);
+    }
+
+    [Theory]
+    [InlineData("excluded")]
+    [InlineData("sales.excluded")]
+    public void Upsert_IntoATableNamedExcluded_UsesTheAlias(string table)
+    {
+        var statement = PostgreSqlWriteStatement.Build(Config() with { Table = table });
+
+        Assert.Contains("\"excluded\" AS \"target\" (", statement.CommandText);
+        Assert.EndsWith("DO UPDATE SET \"name\" = EXCLUDED.\"name\"", statement.CommandText);
     }
 
     [Fact]

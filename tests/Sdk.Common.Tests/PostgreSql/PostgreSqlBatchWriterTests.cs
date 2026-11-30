@@ -39,10 +39,19 @@ public class PostgreSqlBatchWriterTests
     [Fact]
     public async Task AllRoundTrips_AreOneTransaction()
     {
-        await new PostgreSqlBatchWriter(_factory).WriteAsync(Settings, Batch(1200),
-            TestContext.Current.CancellationToken);
+        var written = new List<IReadOnlyList<string?>>();
+        OnExecute(rows =>
+        {
+            _calls.Add($"execute {rows.Count}");
+            written.AddRange(rows);
+        });
+        var batch = Batch(1200);
+
+        await new PostgreSqlBatchWriter(_factory).WriteAsync(Settings, batch, TestContext.Current.CancellationToken);
 
         Assert.Equal(["execute 500", "execute 500", "execute 200", "commit", "dispose"], _calls);
+        Assert.Equal(1200, written.Select(row => row[0]).Distinct().Count());
+        Assert.Equal(batch.Rows, written);
         A.CallTo(() => _factory.OpenAsync(Settings, A<CancellationToken>._)).MustHaveHappenedOnceExactly();
     }
 
@@ -182,5 +191,5 @@ public class PostgreSqlBatchWriterTests
         detail: $"Failing row contains ({RowValue})", where: RowValue);
 
     private static PostgreSqlBatch Batch(int rows) =>
-        new("INSERT", ["id"], [.. Enumerable.Range(0, rows).Select(_ => (IReadOnlyList<string?>)[RowValue])]);
+        new("INSERT", ["id"], [.. Enumerable.Range(0, rows).Select(i => (IReadOnlyList<string?>)[$"{RowValue}-{i}"])]);
 }

@@ -41,3 +41,6 @@ $outputPath = "$baseOutputPath/apiReference/Sdk.PostgreSqlNodes"
 $sourcePath = "$baseBinPath/Sdk.PostgreSqlNodes/bin/$configuration/$frameworkVersion/Meshmakers.Octo.Sdk.PostgreSqlNodes.dll"
 Write-Host "Creating documentation for $sourcePath, doc is generated at $outputPath"
 mmxmldoc2md $sourcePath $outputPath
+if ($LASTEXITCODE -ne 0) {
+    throw "mmxmldoc2md failed with exit code $LASTEXITCODE for $sourcePath"
+}

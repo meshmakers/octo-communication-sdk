@@ -113,7 +113,9 @@ internal sealed partial class PostgreSqlWriteStatement
         var updates = columns.Where(column => !keys.Contains(column.Column!))
             .Select(column => $"{Quote(column.Column!)} = EXCLUDED.{Quote(column.Column!)}").ToList();
         var action = updates.Count == 0 ? "DO NOTHING" : $"DO UPDATE SET {string.Join(", ", updates)}";
-        return $"INSERT INTO {table} ({insertColumns}) VALUES ({values}) ON CONFLICT ({conflict}) {action}";
+
+        // The alias keeps a table that is itself named "excluded" apart from the EXCLUDED row.
+        return $"INSERT INTO {table} AS \"target\" ({insertColumns}) VALUES ({values}) ON CONFLICT ({conflict}) {action}";
     }
 
     private static string BuildDelete(string table, List<PostgreSqlWriteColumn> columns)
