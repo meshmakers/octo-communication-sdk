@@ -10,6 +10,14 @@ collect under `Unreleased` until the next communication release train.
 - `AdapterOptions.AssetRepositoryServicesUri` (AB#9563, env `OCTO_ADAPTER__ASSETREPOSITORYSERVICESURI`): optional base
   URI of the asset repository, no default. The mesh adapter's `DeployPipeline@1` deploys through the CK method
   `Pipeline.Deploy-1` when it is set and keeps the REST call while it is empty. Unset stays a supported state.
+- New package `Meshmakers.Octo.Sdk.PostgreSqlNodes` with the load node `PostgreSqlWrite@1` (AB#10172, Feature
+  AB#8674): upserts or deletes rows of an external PostgreSQL table by key columns. The rows of one execution are one
+  transaction; on an error it is rolled back and the execution fails. Values are bound parameters, table and column
+  names are validated and quoted. Connection data comes from a `System.Communication/PostgreSqlConfiguration` named by
+  `serverConfiguration`; the password is masked in every diagnostic output, and errors and logs are built without row
+  values (limits for constraint names chosen by a trigger: `docs/postgresql-write.md`). Honours dry run. An adapter adds
+  the node with `AddPostgreSqlNodes()`. Details: `docs/postgresql-write.md`.
+
 - The pipeline runtime names the caller of runtime-entity reads (AB#9824): `EtlDataOrchestrator` opens a
   `RuntimeReadScope` execution scope (tenant, pipeline rtId, data flow rtId, execution id) per execution, and the
   orchestrator and `ChildNodeBase` (ForEach, For, If, Switch, Group, ...) open a node scope (node type, node path)
