@@ -34,7 +34,9 @@ Background for the code in `src/Sdk.Pipeline`, `src/Sdk.Adapters` and `src/Sdk.P
   used by `Sort@1` and `Take@1`). Never mark a released node: definitions that deploy today would be rejected.
 - Constraints the controller enforces at deploy time come from the configuration type: `required` members,
   `[MinLength]` (strings and lists), enums, and for rules across properties an NJsonSchema `[JsonSchemaProcessor]`
-  on the configuration (e.g. `Take@1` needs `count` or `countPath`)
+  on the configuration (e.g. `Take@1` needs `count` or `countPath`). The processor class must be public: NJsonSchema
+  calls it dynamically, and any exception while a node's schema is built leaves that node with the empty schema `{}`,
+  which accepts everything
 - MSBuild target `GeneratePipelineSchema` in `Sdk.Plug.Simulation.csproj` runs after Build using `dotnet exec "$(TargetPath)"` to auto-generate the schema
 - Incremental: only regenerates when the binary changes
 - Opt-out: set MSBuild property `GeneratePipelineSchema=false`

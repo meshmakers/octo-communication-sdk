@@ -9,7 +9,7 @@ applies_to: src/Sdk.Pipeline/EtlDataPipeline/Nodes/**, src/Sdk.Pipeline/EtlDataP
 - **Control**: `ForEach`, `For`, `Group`, `If`, `Switch`, `ObjectIterator`, `SelectByPath`
 - **Extracts**: `SetJson`, `SetPrimitiveValue`, `SetArrayOfPrimitiveValues`,
   `GetPipelineConfigByWellKnownName`
-- **Transforms**: `Concat`, `FormatString`, `Map`, `Project`, `Flatten`, `Join`, `Distinct`, `GroupBy` (not the editor container `Group`), `Sort`, `Math`,
+- **Transforms**: `Concat`, `FormatString`, `Map`, `Project`, `Flatten`, `Join`, `Distinct`, `GroupBy` (not the editor container `Group`), `Sort`, `Take`, `Math`,
   `LinearScaler`, `Hash`, `Base64Encode`/`Decode`, `ConvertDataType`, `DateTime`, `TransformString`,
   `ExecuteCSharp`, `Logger`, `PrintDebug`, `SumAggregation`
 - **Loads**: `ToPipelineDataEvent@1`, `ToWebhook@1`, `SetPipelineExecutionResult@1`
@@ -46,6 +46,27 @@ written to `targetPath` (`targetPath` = `path` sorts in place).
   `PipelineConfigurationException` naming the node path.
 
 Tests: `SortNodeTests` (node behaviour), `SortNodeConfigurationTests` (YAML, pipeline schema).
+
+## `Take@1` keeps the first items of an array
+
+Keeps `count` items after skipping `skip` items, in input order, and writes them to `targetPath` ("top N"
+after `Sort@1`, or paging). `countPath` and `skipPath` read the numbers from the data context and take
+precedence over `count` and `skip` (as `For@1`'s `countPath`).
+
+- **Bounds**: `count` 0 or less gives an empty array, a `count` beyond the list gives the whole
+  (remaining) list; `skip` 0 or less skips nothing, a `skip` beyond the length gives an empty array.
+- **From data**: the value at `countPath`/`skipPath` must be a non-negative integer (`2.0` counts as 2);
+  a missing, null, negative, fractional or non-number value fails the node with a
+  `PipelineExecutionException` naming the node path and the path (as `For@1` fails for a null or
+  negative `countPath`).
+- **Input**: the same rule as `Sort@1` — an empty array gives an empty array, a missing or null value at
+  `path` leaves `targetPath` unchanged, any other non-array value fails the node with `PathMustBeArray`.
+- **Deployment**: the schema requires `count` (integer) or `countPath` (non-empty) and rejects unknown
+  properties (`[NodeSchemaStrict]`); the rule across the two properties is an NJsonSchema
+  `[JsonSchemaProcessor]` (`TakeNodeSchemaProcessor`, an `anyOf`). At runtime a configuration without
+  both fails the node with a `PipelineConfigurationException` naming the node path.
+
+Tests: `TakeNodeTests` (node behaviour), `TakeNodeConfigurationTests` (YAML, pipeline schema).
 
 ## `DateTime@1` time zone operations
 
