@@ -60,6 +60,7 @@ public static class ServiceCollectionExtensions
         pipelineBuilder.RegisterNodeConfiguration<DistinctNodeConfiguration>();
         pipelineBuilder.RegisterNodeConfiguration<FlattenNodeConfiguration>();
         pipelineBuilder.RegisterNodeConfiguration<GroupByNodeConfiguration>();
+        pipelineBuilder.RegisterNodeConfiguration<SortNodeConfiguration>();
         pipelineBuilder.RegisterNodeConfiguration<LinearScalerNodeConfiguration>();
         pipelineBuilder.RegisterNodeConfiguration<LoggerNodeConfiguration>();
         pipelineBuilder.RegisterNodeConfiguration<MapNodeConfiguration>();
@@ -158,6 +159,7 @@ public static class ServiceCollectionExtensions
         builder.RegisterNode<DistinctNode>();
         builder.RegisterNode<FlattenNode>();
         builder.RegisterNode<GroupByNode>();
+        builder.RegisterNode<SortNode>();
         builder.RegisterNode<LinearScalerNode>();
         builder.RegisterNode<LoggerNode>();
         builder.RegisterNode<MapNode>();

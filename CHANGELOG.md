@@ -7,6 +7,14 @@ collect under `Unreleased` until the next communication release train.
 
 ### Added
 
+- New transformation node `Sort@1` (AB#9942, Feature AB#9934): orders the array at `path` by one or more `keys`
+  (`keyPath` relative to the item, `$` for arrays of simple values; `direction` `Ascending` (default) or
+  `Descending`) and writes it to `targetPath`. Stable; numbers numeric, strings ordinal, ISO 8601 date-time and date
+  strings chronological; mixed types grouped as numbers, strings, objects, arrays, booleans, date-times (reversed for
+  a descending key); null and missing keys last in both directions. An empty array gives an empty array, a missing
+  or null array leaves the target unchanged, any other value fails the node naming its path. The schema rejects a
+  definition without keys, with an empty `keyPath` or an unknown `direction`. Details: `docs/nodes.md`.
+
 - New package `Meshmakers.Octo.Sdk.PostgreSqlNodes` with the load node `PostgreSqlWrite@1` (AB#10172, Feature
   AB#8674): upserts or deletes rows of an external PostgreSQL table by key columns. The rows of one execution are one
   transaction; on an error it is rolled back and the execution fails. Values are bound parameters, table and column

@@ -9,7 +9,7 @@ applies_to: src/Sdk.Pipeline/EtlDataPipeline/Nodes/**, src/Sdk.Pipeline/EtlDataP
 - **Control**: `ForEach`, `For`, `Group`, `If`, `Switch`, `ObjectIterator`, `SelectByPath`
 - **Extracts**: `SetJson`, `SetPrimitiveValue`, `SetArrayOfPrimitiveValues`,
   `GetPipelineConfigByWellKnownName`
-- **Transforms**: `Concat`, `FormatString`, `Map`, `Project`, `Flatten`, `Join`, `Distinct`, `GroupBy` (not the editor container `Group`), `Math`,
+- **Transforms**: `Concat`, `FormatString`, `Map`, `Project`, `Flatten`, `Join`, `Distinct`, `GroupBy` (not the editor container `Group`), `Sort`, `Math`,
   `LinearScaler`, `Hash`, `Base64Encode`/`Decode`, `ConvertDataType`, `DateTime`, `TransformString`,
   `ExecuteCSharp`, `Logger`, `PrintDebug`, `SumAggregation`
 - **Loads**: `ToPipelineDataEvent@1`, `ToWebhook@1`, `SetPipelineExecutionResult@1`
@@ -20,6 +20,32 @@ here.
 
 `PostgreSqlWrite@1` is in the package `Meshmakers.Octo.Sdk.PostgreSqlNodes`, which an adapter adds with
 `AddPostgreSqlNodes()`: see `postgresql-write.md`.
+
+## `Sort@1` orders an array by keys
+
+`keys` is a list of `keyPath` (JSONPath relative to the item, `$` = the item itself for arrays of simple
+values) and `direction` (`Ascending`, the default, or `Descending`); a later key orders the items whose
+earlier keys are equal. The sort is stable: items with equal keys keep their input order. The result is
+written to `targetPath` (`targetPath` = `path` sorts in place).
+
+- **Types**: numbers compare numerically, strings ordinal (culture-independent, `"B"` before `"a"`),
+  strings that are ISO 8601 date-times or dates (`2024-01-01T10:00:00+02:00`, `2024-01-01`; the
+  System.Text.Json profile) chronologically as instants (a value without offset is read as UTC),
+  `false` before `true`. Objects and arrays are not compared by content.
+- **Mixed types** are grouped in the type order of MongoDB's sort: numbers, strings, objects, arrays,
+  booleans, date-times; a descending key reverses that order too.
+- **Null and missing** keys come last in both directions (as Elasticsearch's default `missing: _last`);
+  a missing key never fails the node.
+- **Input**: an empty array gives an empty array at `targetPath`; a missing or null value at `path`
+  leaves `targetPath` unchanged (like `Distinct@1` and `GroupBy@1`); any other non-array value fails the
+  node with `PipelineExecutionException.PathMustBeArray`, which names the node path.
+- **Deployment**: the schema requires `keys` with at least one entry, a non-empty `keyPath` per key and
+  a known `direction`, and rejects unknown properties on the node (`[NodeSchemaStrict]`, see
+  `pipeline-and-adapter-framework.md`), so the controller's schema validation rejects such a definition with the node's
+  location (`/transformations/n`; the controller validates only with `EnablePipelineSchemaValidation` on). At runtime the same mistakes fail the node with a
+  `PipelineConfigurationException` naming the node path.
+
+Tests: `SortNodeTests` (node behaviour), `SortNodeConfigurationTests` (YAML, pipeline schema).
 
 ## `DateTime@1` time zone operations
 

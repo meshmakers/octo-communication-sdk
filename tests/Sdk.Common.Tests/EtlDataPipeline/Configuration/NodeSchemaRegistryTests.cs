@@ -166,6 +166,17 @@ public record NoEnumNodeConfiguration : NodeConfiguration
 }
 
 /// <summary>
+/// Test configuration marked strict: its schema keeps additionalProperties: false.
+/// </summary>
+[NodeName("TestStrict", 1)]
+[NodeSchemaStrict]
+public record StrictNodeConfiguration : NodeConfiguration
+{
+    public string? Name { get; set; }
+    public NoEnumNodeConfiguration? Nested { get; set; }
+}
+
+/// <summary>
 /// Test configuration with a nullable object property for testing oneOf simplification.
 /// NJsonSchema generates "oneOf": [{}, {"type": "null"}] for object? properties.
 /// </summary>
@@ -745,6 +756,15 @@ public class NodeSchemaRegistryTests
 
         // additionalProperties: false should have been removed
         Assert.Null(schema["additionalProperties"]);
+    }
+
+    [Fact]
+    public void BuildDescriptor_StrictConfiguration_KeepsAdditionalPropertiesFalseOnTheNodeOnly()
+    {
+        var schema = GetSchemaForConfig<StrictNodeConfiguration>("TestStrict@1");
+
+        Assert.False(schema["additionalProperties"]!.GetValue<bool>());
+        Assert.DoesNotContain("\"additionalProperties\":false", schema["definitions"]!.ToJsonString());
     }
 
     #endregion

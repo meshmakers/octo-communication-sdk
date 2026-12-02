@@ -28,6 +28,13 @@ Background for the code in `src/Sdk.Pipeline`, `src/Sdk.Adapters` and `src/Sdk.P
 - `AdapterBuilder` and `WebAdapterBuilder` support `--generate-pipeline-schema <output-path>` CLI parameter
 - `NodeSchemaRegistry` discovers all registered pipeline nodes and generates a JSON Schema (`pipeline-schema.json`) describing available node configurations
 - All enum values in the schema use CONSTANT_CASE format (e.g. `NOT_EQUALS`, `DATE_TIME`)
+- Unknown properties are allowed: `additionalProperties: false` is removed from every node schema, because
+  deployed definitions may carry extra keys and the runtime deserializer ignores them. A new node can opt in to
+  rejecting them with `[NodeSchemaStrict]` on its configuration (node object only, nested objects stay lenient;
+  used by `Sort@1` and `Take@1`). Never mark a released node: definitions that deploy today would be rejected.
+- Constraints the controller enforces at deploy time come from the configuration type: `required` members,
+  `[MinLength]` (strings and lists), enums, and for rules across properties an NJsonSchema `[JsonSchemaProcessor]`
+  on the configuration (e.g. `Take@1` needs `count` or `countPath`)
 - MSBuild target `GeneratePipelineSchema` in `Sdk.Plug.Simulation.csproj` runs after Build using `dotnet exec "$(TargetPath)"` to auto-generate the schema
 - Incremental: only regenerates when the binary changes
 - Opt-out: set MSBuild property `GeneratePipelineSchema=false`

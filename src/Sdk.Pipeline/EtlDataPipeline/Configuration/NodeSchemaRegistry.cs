@@ -121,6 +121,7 @@ internal class NodeSchemaRegistry : INodeSchemaRegistry
             schemaJson = InjectDeprecatedExtension(schemaJson, deprecatedAttr);
             schemaJson = InjectRequiresRunningProcessExtension(schemaJson, requiresRunningProcess);
             schemaJson = InjectExecutionClassExtension(schemaJson, isTrigger, executionClass);
+            schemaJson = RestoreStrictAdditionalProperties(schemaJson, configType);
         }
         catch (Exception)
         {
@@ -251,6 +252,20 @@ internal class NodeSchemaRegistry : INodeSchemaRegistry
     /// "x-requiresRunningProcess" (true). Consumed by the graphical editor to flag process-bound
     /// triggers on on-demand workloads (AB#4984). No-op when the config type has no attribute.
     /// </summary>
+    /// <summary>
+    /// A configuration marked with <see cref="NodeSchemaStrictAttribute"/> gets
+    /// <c>additionalProperties: false</c> on its node object back, after
+    /// <see cref="RemoveAdditionalPropertiesConstraint"/> removed it from every schema.
+    /// </summary>
+    private static string RestoreStrictAdditionalProperties(string schemaJson, Type configType)
+    {
+        if (configType.GetCustomAttribute<NodeSchemaStrictAttribute>() == null) return schemaJson;
+
+        var root = ParseObject(schemaJson);
+        root["additionalProperties"] = false;
+        return SerializeObject(root);
+    }
+
     private static string InjectRequiresRunningProcessExtension(string schemaJson, bool requiresRunningProcess)
     {
         if (!requiresRunningProcess) return schemaJson;
