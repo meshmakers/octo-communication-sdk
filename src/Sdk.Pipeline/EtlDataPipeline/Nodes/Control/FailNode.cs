@@ -66,7 +66,9 @@ public class FailNode(NodeDelegate next) : IPipelineNode
             return;
         }
 
-        var message = hasMessage ? configuration.Message! : ReadMessage(dataContext, configuration.MessagePath!);
+        var message = hasMessage
+            ? configuration.Message!
+            : ReadMessage(dataContext, nodeContext, configuration.MessagePath!);
         var redactedMessage = nodeContext.SecretRegistry?.Redact(message) ?? message;
         var redactedCode = nodeContext.SecretRegistry?.Redact(configuration.Code) ?? configuration.Code;
 
@@ -92,13 +94,15 @@ public class FailNode(NodeDelegate next) : IPipelineNode
         };
     }
 
-    private static string ReadMessage(IDataContext dataContext, string messagePath)
+    private static string ReadMessage(IDataContext dataContext, INodeContext nodeContext, string messagePath)
     {
-        var messageValue = dataContext.Get<JsonNode>(messagePath);
-        if (messageValue is null)
+        var rawMessageValue = dataContext.Get<JsonNode>(messagePath);
+        if (rawMessageValue is null)
         {
             return $"No message found at path '{messagePath}'";
         }
+
+        var messageValue = nodeContext.SecretRegistry?.Redact(rawMessageValue) ?? rawMessageValue;
 
         return messageValue.GetValueKind() == JsonValueKind.String
             ? messageValue.GetValue<string>()

@@ -104,10 +104,12 @@ public class FailNodePipelineTests
     [Fact]
     public async Task TopLevel_LogsOneWarningWithNodePathAndMessage_AndNoError()
     {
-        await Assert.ThrowsAsync<PipelineFailedOnPurposeException>(() => ExecuteAsync(TopLevelFailPipeline()));
+        var failure = await Assert.ThrowsAsync<PipelineFailedOnPurposeException>(
+            () => ExecuteAsync(TopLevelFailPipeline()));
 
+        Assert.Contains("Fail", failure.NodePath);
         A.CallTo(() => _pipelineLogger.Warning(A<string>._, A<string>._, A<string>._,
-                A<object[]>.That.Matches(args => args.Contains(FailMessage))))
+                A<object[]>.That.Matches(args => args.Contains(FailMessage) && args.Contains(failure.NodePath))))
             .MustHaveHappenedOnceExactly();
         A.CallTo(() => _pipelineLogger.Error(A<string>._, A<string>._, A<string>._, A<object[]>._))
             .MustNotHaveHappened();

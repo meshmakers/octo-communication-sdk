@@ -210,7 +210,8 @@ OutputData a `SetPipelineExecutionResult@1` stored before (read in the `finally`
 
 - **Configuration:** exactly one of `message` and `messagePath` (blank counts as not set), optional `code`
   and `conditionPath`. Both or neither are rejected twice: by the schema at deploy time
-  (`[NodeRequiresExactlyOneOf]` injects a `oneOf` of `required` alternatives) and by the node at run time
+  (`[NodeRequiresExactlyOneOf]` injects a `oneOf` of `required` alternatives and `minLength: 1` on both
+  properties; a YAML null still counts as present there) and by the node at run time
   (`PipelineExecutionException.ConfigurationPropertiesExactlyOneRequired`). `[NodeRejectsUnknownProperties]`
   keeps `additionalProperties: false` for this node only; every other node stays lenient
   (`RemoveAdditionalPropertiesConstraint`). The controller applies the schema only with
@@ -219,19 +220,21 @@ OutputData a `SetPipelineExecutionResult@1` stored before (read in the `finally`
   definition against the schema of the node it names.
 - **Error message format, fixed:** `<code>: <message>` with a code, `<message>` without. `messagePath`
   uses a string as it is and any other value as compact JSON; a missing or null value gives
-  `No message found at path '<messagePath>'` and still fails the run. Message and code go through
-  `SecretRegistry.Redact` before the exception is built, so `RedactException` never has to copy it and
-  the type survives.
+  `No message found at path '<messagePath>'` and still fails the run. A value from `messagePath` is
+  redacted as a tree before it is serialized (JSON escaping would hide a secret from text redaction);
+  message and code go through `SecretRegistry.Redact` before the exception is built. The orchestrator's
+  per-node catch passes the exception through without `RedactException`, so its type always survives.
 - **Condition:** with `conditionPath` only boolean `true` fails; `false`, null and a missing value call
   the next node with the data unchanged; any other value is an ordinary `PipelineExecutionException`
   naming node path and condition path.
 - **Loops:** the exception passes every control node unchanged and ends the whole run. `ForEach@1`
   with `continueOnError: true` does not collect it into the iteration errors or `errorsPath`.
 - **Logging:** `EtlDataOrchestrator` logs one warning `Pipeline ended as failed by node <path>: <message>`
-  and no error; the per-node catch logs nothing for a `DataPipelineException`. `FromPipelineDataEvent@1`
-  and `FromExecutePipelineCommand@1` (detached completion) skip their own error line for it. Triggers of
-  other hosts that log a failed execution should do the same.
+  and no error; the per-node catch logs nothing for it. `FromPipelineDataEvent@1`,
+  `FromExecutePipelineCommand@1` (detached completion) and `PollingService` (`FromPolling@1`) skip their
+  own error line for it. Triggers of other hosts that log a failed execution should do the same.
 
 Tests: `FailNodeTests` (node behaviour), `FailNodePipelineTests` (orchestrator, ForEach, log levels,
 execution record through `AdapterTriggerContext`), `FailNodeSchemaTests` (deploy-time validation as the
-controller does it).
+controller does it), and the trigger tests `FromPipelineDataEventNodeTests`,
+`FromExecutePipelineCommandNodeTests` and `PollingServiceTests`.

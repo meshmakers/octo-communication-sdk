@@ -162,6 +162,10 @@ public class EtlDataOrchestrator : IEtlDataOrchestrator
                             await node!.ProcessObjectAsync(ds, nodeContext);
                         }
                     }
+                    catch (PipelineFailedOnPurposeException)
+                    {
+                        throw;
+                    }
                     catch (DataPipelineException e)
                     {
                         // AB#5538: the message travels to the execution log and to the error message

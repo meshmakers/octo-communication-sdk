@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using Microsoft.Extensions.Logging;
+using Meshmakers.Octo.Sdk.Common.EtlDataPipeline;
 
 namespace Meshmakers.Octo.Sdk.Common.Services;
 
@@ -97,6 +98,10 @@ public class PollingService : IPollingService
             try
             {
                 await pollingItem.Action();
+            }
+            catch (PipelineFailedOnPurposeException)
+            {
+                // Logged as a warning by the orchestrator: an expected outcome, not a crash.
             }
             catch (PipelineExecutionException)
             {

@@ -51,6 +51,7 @@ public class FailNodeSchemaTests
 
     [Theory]
     [InlineData("code: GAP_SEND_FAILED")]
+    [InlineData("message: ''")]
     [InlineData("message: no gap requests sent\n    messagePath: $.reason")]
     [InlineData("message: no gap requests sent\n    unknownProperty: 1")]
     public void InvalidConfiguration_IsRejectedWithTheNodePath(string failProperties)

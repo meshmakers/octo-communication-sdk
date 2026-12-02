@@ -35,11 +35,14 @@ collect under `Unreleased` until the next communication release train.
   by `SetPipelineExecutionResult@1` is still reported. With `conditionPath` it fails only when the value is boolean
   `true`; `false`, null or a missing value continue to the next node, any other value is an ordinary error naming
   node path and condition path. Inside `ForEach@1` it ends the whole run, also with `continueOnError: true` (never
-  collected into `errorsPath`). Values registered as secret are masked in message and code. It throws the new
+  collected into `errorsPath`). Values registered as secret are masked in message and code, also inside an object or
+  array read from `messagePath`. It throws the new
   `PipelineFailedOnPurposeException`; the orchestrator logs it as one warning line with node path and message
-  (no stack trace, no error), and `FromPipelineDataEvent@1` and `FromExecutePipelineCommand@1` do not log it again.
+  (no stack trace, no error), and `FromPipelineDataEvent@1`, `FromExecutePipelineCommand@1` and `FromPolling@1` do not
+  log it again.
   The schema rejects a `Fail@1` with neither or both of `message`/`messagePath` and with an unknown property at
-  deploy time, through the new configuration attributes `[NodeRequiresExactlyOneOf]` (a `oneOf` of `required`) and
+  deploy time, through the new configuration attributes `[NodeRequiresExactlyOneOf]` (a `oneOf` of `required`, plus
+  `minLength: 1`) and
   `[NodeRejectsUnknownProperties]` (`additionalProperties: false`); every other node stays lenient. The node checks
   the same rule at run time.
 - `AdapterOptions.AssetRepositoryServicesUri` (AB#9563, env `OCTO_ADAPTER__ASSETREPOSITORYSERVICESURI`): optional base

@@ -240,14 +240,18 @@ internal class NodeSchemaRegistry : INodeSchemaRegistry
         var propertyNames = configType.GetCustomAttribute<NodeRequiresExactlyOneOfAttribute>()?.PropertyNames;
         if (propertyNames == null || propertyNames.Count == 0) return schemaJson;
 
+        var root = ParseObject(schemaJson);
         var alternatives = new JsonArray();
         foreach (var propertyName in propertyNames)
         {
             var camelName = JsonNamingPolicy.CamelCase.ConvertName(propertyName);
             alternatives.Add(new JsonObject { ["required"] = new JsonArray(camelName) });
+            if (root["properties"]?[camelName] is JsonObject propertySchema)
+            {
+                propertySchema["minLength"] = 1;
+            }
         }
 
-        var root = ParseObject(schemaJson);
         root["oneOf"] = alternatives;
         return SerializeObject(root);
     }
