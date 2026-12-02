@@ -98,7 +98,7 @@ public class AdapterOptions
     /// <summary>
     ///     Base URI of the asset repository services (AB#9563), e.g. <c>https://assets.example.com/</c>; the adapter calls the
     ///     CK methods of <c>System.Communication</c> through its GraphQL endpoint
-    ///     (<c>{AssetRepositoryServicesUri}tenants/{tenantId}/graphql</c>). Optional and without default
+    ///     (<c>{AssetRepositoryServicesUri}tenants/{tenantId}/GraphQL</c>). Optional and without default
     ///     (env <c>OCTO_ADAPTER__ASSETREPOSITORYSERVICESURI</c>).
     /// </summary>
     /// <remarks>
