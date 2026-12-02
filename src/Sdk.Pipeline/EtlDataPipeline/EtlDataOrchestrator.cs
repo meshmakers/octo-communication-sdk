@@ -189,6 +189,12 @@ public class EtlDataOrchestrator : IEtlDataOrchestrator
             rootNodeContext.Unregister(dataContext);
             rootNodeContext.Info("Pipeline completed");
         }
+        catch (PipelineFailedOnPurposeException failedOnPurpose)
+        {
+            rootNodeContext.Warning("Pipeline ended as failed by node {FailNodePath}: {FailMessage}",
+                failedOnPurpose.NodePath, failedOnPurpose.Message);
+            throw;
+        }
         catch (Exception e)
         {
             rootNodeContext.Error(e, "Error during pipeline execution");

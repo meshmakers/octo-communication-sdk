@@ -325,9 +325,10 @@ public class ForEachNode(NodeDelegate next) : ChildNodeBase
         {
             await RunIterationCoreAsync().ConfigureAwait(false);
         }
-        catch (Exception e) when (iterationErrors is not null && e is not OperationCanceledException)
+        catch (Exception e) when (iterationErrors is not null && e is not OperationCanceledException
+                                      && e is not PipelineFailedOnPurposeException)
         {
-            // Cancellation still aborts the loop; any other iteration failure is isolated
+            // Cancellation and Fail@1 still abort the loop; any other iteration failure is isolated
             // so one poisoned element cannot starve the remaining ones.
             iterationErrors.Enqueue((index, e));
             try

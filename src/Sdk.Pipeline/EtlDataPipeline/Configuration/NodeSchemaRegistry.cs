@@ -122,6 +122,8 @@ internal class NodeSchemaRegistry : INodeSchemaRegistry
             schemaJson = InjectRequiresRunningProcessExtension(schemaJson, requiresRunningProcess);
             schemaJson = InjectExecutionClassExtension(schemaJson, isTrigger, executionClass);
             schemaJson = RestoreStrictAdditionalProperties(schemaJson, configType);
+            schemaJson = InjectRequiresExactlyOneOf(schemaJson, configType);
+            schemaJson = InjectRejectsUnknownProperties(schemaJson, configType);
         }
         catch (Exception)
         {
@@ -226,6 +228,40 @@ internal class NodeSchemaRegistry : INodeSchemaRegistry
 
         var root = ParseObject(schemaJson);
         root["x-nodeKind"] = kind;
+        return SerializeObject(root);
+    }
+
+    /// <summary>
+    /// Injects the [NodeRequiresExactlyOneOf] attribute as a "oneOf" of "required" alternatives, one per
+    /// property, so a definition with none or several of them fails validation. No-op without the attribute.
+    /// </summary>
+    private static string InjectRequiresExactlyOneOf(string schemaJson, Type configType)
+    {
+        var propertyNames = configType.GetCustomAttribute<NodeRequiresExactlyOneOfAttribute>()?.PropertyNames;
+        if (propertyNames == null || propertyNames.Count == 0) return schemaJson;
+
+        var alternatives = new JsonArray();
+        foreach (var propertyName in propertyNames)
+        {
+            var camelName = JsonNamingPolicy.CamelCase.ConvertName(propertyName);
+            alternatives.Add(new JsonObject { ["required"] = new JsonArray(camelName) });
+        }
+
+        var root = ParseObject(schemaJson);
+        root["oneOf"] = alternatives;
+        return SerializeObject(root);
+    }
+
+    /// <summary>
+    /// Injects "additionalProperties": false for a config type with [NodeRejectsUnknownProperties].
+    /// No-op without the attribute: other nodes stay lenient (see RemoveAdditionalPropertiesConstraint).
+    /// </summary>
+    private static string InjectRejectsUnknownProperties(string schemaJson, Type configType)
+    {
+        if (configType.GetCustomAttribute<NodeRejectsUnknownPropertiesAttribute>() == null) return schemaJson;
+
+        var root = ParseObject(schemaJson);
+        root["additionalProperties"] = false;
         return SerializeObject(root);
     }
 

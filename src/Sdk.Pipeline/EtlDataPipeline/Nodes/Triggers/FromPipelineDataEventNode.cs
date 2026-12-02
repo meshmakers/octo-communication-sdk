@@ -71,6 +71,10 @@ internal class FromPipelineDataEventNode(IEventHubControl eventHubControl)
                     await context.ExecuteAsync(new ExecutePipelineOptions(message.TransactionStartedDateTime)
                         { ExternalReceivedDateTime = message.ExternalReceivedDateTime }, input);
                 }
+                catch (PipelineFailedOnPurposeException)
+                {
+                    // Logged as a warning by the orchestrator: an expected outcome, not a crash.
+                }
                 catch (Exception ex)
                 {
                     context.NodeContext.Error(ex, "Pipeline execution failed for pipeline data event");
