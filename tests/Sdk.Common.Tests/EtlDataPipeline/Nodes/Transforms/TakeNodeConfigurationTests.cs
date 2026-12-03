@@ -63,4 +63,36 @@ public class TakeNodeConfigurationTests
 
         Assert.Contains(errors, e => e.StartsWith("/transformations/1"));
     }
+
+    private static string InSwitch(string caseNode, string defaultNode) =>
+        $$"""
+          { "type": "Switch@1", "path": "$.kind",
+            "cases": [ { "value": "a", "transformations": [ {{caseNode}} ] } ],
+            "default": [ {{defaultNode}} ] }
+          """;
+
+    private const string ValidTake = """{ "type": "Take@1", "path": "$.items", "targetPath": "$.top", "count": 3 }""";
+    private const string TakeWithoutCount = """{ "type": "Take@1", "path": "$.items", "targetPath": "$.top" }""";
+
+    [Fact]
+    public void Schema_ValidTakeNodeInsideSwitchCaseAndDefault_IsAccepted()
+    {
+        Assert.Empty(PipelineSchemaValidation.Validate(Pipeline(InSwitch(ValidTake, ValidTake))));
+    }
+
+    [Fact]
+    public void Schema_InvalidTakeNodeInsideSwitchCase_IsRejected_WithTheNestedNodePath()
+    {
+        var errors = PipelineSchemaValidation.Validate(Pipeline(InSwitch(TakeWithoutCount, ValidTake)));
+
+        Assert.Contains(errors, e => e.StartsWith("/transformations/1/cases/0/transformations/0"));
+    }
+
+    [Fact]
+    public void Schema_InvalidTakeNodeInsideSwitchDefault_IsRejected_WithTheNestedNodePath()
+    {
+        var errors = PipelineSchemaValidation.Validate(Pipeline(InSwitch(ValidTake, TakeWithoutCount)));
+
+        Assert.Contains(errors, e => e.StartsWith("/transformations/1/default/0"));
+    }
 }

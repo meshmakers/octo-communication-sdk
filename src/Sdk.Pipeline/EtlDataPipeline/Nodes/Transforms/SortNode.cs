@@ -229,8 +229,9 @@ public class SortNode(NodeDelegate next) : IPipelineNode
         {
             return a.Rank switch
             {
-                TypeRank.Number => a.Decimal is { } da && b.Decimal is { } db
-                    ? da.CompareTo(db)
+                TypeRank.Number => a.Decimal is { } da && b.Decimal is { } db && da.CompareTo(db) is var byDecimal
+                                   && byDecimal != 0
+                    ? byDecimal
                     : a.Double.CompareTo(b.Double),
                 TypeRank.String => string.CompareOrdinal(a.Text, b.Text),
                 TypeRank.Boolean or TypeRank.DateTime => a.Ticks.CompareTo(b.Ticks),

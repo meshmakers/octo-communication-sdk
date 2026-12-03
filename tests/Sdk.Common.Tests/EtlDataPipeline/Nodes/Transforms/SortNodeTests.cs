@@ -126,6 +126,16 @@ public class SortNodeTests(NodeFixture fixture) : IClassFixture<NodeFixture>
     }
 
     [Fact]
+    public async Task Types_NumbersBelowDecimalPrecision_StillCompareNumerically()
+    {
+        const string json = """{ "items": [ { "id": "tiny", "k": 1e-29 }, { "id": "zero", "k": 0 }, { "id": "-tiny", "k": -1e-29 } ] }""";
+
+        var ctx = await RunAsync(json, Config(Key("$.k")));
+
+        Assert.Equal(["-tiny", "zero", "tiny"], Ids(ctx));
+    }
+
+    [Fact]
     public async Task Types_StringsCompareOrdinal_CultureIndependent()
     {
         const string json = """{ "items": [ { "id": "a", "k": "a" }, { "id": "Z", "k": "Z" }, { "id": "ae", "k": "ä" }, { "id": "z", "k": "z" }, { "id": "B", "k": "B" } ] }""";

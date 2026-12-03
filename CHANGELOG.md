@@ -22,6 +22,12 @@ collect under `Unreleased` until the next communication release train.
   or null array leaves the target unchanged, any other value fails the node naming its path. The schema rejects a
   definition without keys, with an empty `keyPath` or an unknown `direction`. Details: `docs/nodes.md`.
 
+- The generated pipeline schema refers the nodes of Switch@1 `cases[].transformations` and `default` (every
+  property of a transformation node typed `NodeConfiguration`) to `$defs/TransformationNode` (AB#9943, Feature
+  AB#5953), as it does for `transformations`, so the deploy-time schema validation checks those nodes against
+  their own type; before, they were checked only against the empty base record and any node passed there.
+  Details: `docs/pipeline-and-adapter-framework.md`.
+
 - `AdapterOptions.AssetRepositoryServicesUri` (AB#9563, env `OCTO_ADAPTER__ASSETREPOSITORYSERVICESURI`): optional base
   URI of the asset repository, no default. The mesh adapter's `DeployPipeline@1` deploys through the CK method
   `Pipeline.Deploy-1` when it is set and keeps the REST call while it is empty. Unset stays a supported state.

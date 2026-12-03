@@ -176,11 +176,61 @@ internal class PipelineSchemaGenerator : IPipelineSchemaGenerator
         HoistNestedDefs(nodeSchema, rootDefs, qualifiedName, "$defs");
         HoistNestedDefs(nodeSchema, rootDefs, qualifiedName, "definitions");
 
+        if (isTransformation)
+        {
+            DispatchNestedNodeLists(nodeSchema, rootDefs, qualifiedName);
+        }
+
         // Remove top-level schema properties that don't belong in a sub-schema
         nodeSchema.Remove("$schema");
         nodeSchema.Remove("$id");
 
         return nodeSchema;
+    }
+
+    private static void DispatchNestedNodeLists(JsonObject nodeSchema, JsonObject rootDefs, string prefix)
+    {
+        var baseNodeRef = $"#/$defs/{prefix}_{nameof(NodeConfiguration)}";
+        const string transformationNodeRef = "#/$defs/TransformationNode";
+
+        ReplaceRefs(nodeSchema, baseNodeRef, transformationNodeRef);
+        foreach (var key in rootDefs.Select(kvp => kvp.Key).Where(k => k.StartsWith($"{prefix}_")).ToList())
+        {
+            if (rootDefs[key] is { } def)
+            {
+                ReplaceRefs(def, baseNodeRef, transformationNodeRef);
+            }
+        }
+
+        rootDefs.Remove($"{prefix}_{nameof(NodeConfiguration)}");
+    }
+
+    private static void ReplaceRefs(JsonNode token, string oldRef, string newRef)
+    {
+        switch (token)
+        {
+            case JsonObject obj:
+            {
+                if (obj["$ref"].AsString() == oldRef)
+                {
+                    obj["$ref"] = newRef;
+                }
+
+                foreach (var child in obj.Select(kvp => kvp.Value).OfType<JsonNode>().ToList())
+                {
+                    ReplaceRefs(child, oldRef, newRef);
+                }
+                break;
+            }
+            case JsonArray arr:
+            {
+                foreach (var item in arr.OfType<JsonNode>().ToList())
+                {
+                    ReplaceRefs(item, oldRef, newRef);
+                }
+                break;
+            }
+        }
     }
 
     private static void HoistNestedDefs(JsonObject nodeSchema, JsonObject rootDefs, string prefix, string defsKey)
