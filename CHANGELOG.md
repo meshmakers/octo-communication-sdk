@@ -7,14 +7,14 @@ collect under `Unreleased` until the next communication release train.
 
 ### Added
 
-- New transformation node `Take@1` (AB#9943, Feature AB#9934): keeps `count` items of the array at `path` after
+- New transformation node `Take@1` (AB#9943, Feature AB#5953): keeps `count` items of the array at `path` after
   skipping `skip` items, in input order, and writes them to `targetPath`. `countPath` and `skipPath` read the numbers
   from the data context and take precedence; their value must be a non-negative integer, else the node fails naming
   node and path. `count` 0 or less gives an empty array, a count beyond the list the whole remaining list. Missing,
   null and non-array input as `Sort@1`. The schema requires `count` or `countPath` and rejects unknown properties.
   Details: `docs/nodes.md`.
 
-- New transformation node `Sort@1` (AB#9942, Feature AB#9934): orders the array at `path` by one or more `keys`
+- New transformation node `Sort@1` (AB#9942, Feature AB#5953): orders the array at `path` by one or more `keys`
   (`keyPath` relative to the item, `$` for arrays of simple values; `direction` `Ascending` (default) or
   `Descending`) and writes it to `targetPath`. Stable; numbers numeric, strings ordinal, ISO 8601 date-time and date
   strings chronological; mixed types grouped as numbers, strings, objects, arrays, booleans, date-times (reversed for
