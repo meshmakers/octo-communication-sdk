@@ -116,6 +116,16 @@ public class SortNodeTests(NodeFixture fixture) : IClassFixture<NodeFixture>
     }
 
     [Fact]
+    public async Task Types_NumbersBeyondDoublePrecision_StillCompareNumerically()
+    {
+        const string json = """{ "items": [ { "id": "big+1", "k": 9007199254740993 }, { "id": "big", "k": 9007199254740992 }, { "id": "tenth+", "k": 0.10000000000000001 }, { "id": "tenth", "k": 0.1 } ] }""";
+
+        var ctx = await RunAsync(json, Config(Key("$.k")));
+
+        Assert.Equal(["tenth", "tenth+", "big", "big+1"], Ids(ctx));
+    }
+
+    [Fact]
     public async Task Types_StringsCompareOrdinal_CultureIndependent()
     {
         const string json = """{ "items": [ { "id": "a", "k": "a" }, { "id": "Z", "k": "Z" }, { "id": "ae", "k": "ä" }, { "id": "z", "k": "z" }, { "id": "B", "k": "B" } ] }""";
@@ -278,5 +288,33 @@ public class SortNodeTests(NodeFixture fixture) : IClassFixture<NodeFixture>
             () => new SortNode(A.Fake<NodeDelegate>()).ProcessObjectAsync(dataContext, nodeContext));
 
         Assert.Contains(nodeContext.NodePath.ToString(), exception.Message);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("   ")]
+    public async Task EmptyKeyPath_FailsWithConfigurationError_NamingTheNodePath(string keyPath)
+    {
+        var (dataContext, nodeContext) = Prepare("""{ "items": [ 1 ] }""", Config(Key(keyPath)));
+        var fn = A.Fake<NodeDelegate>();
+
+        var exception = await Assert.ThrowsAsync<PipelineConfigurationException>(
+            () => new SortNode(fn).ProcessObjectAsync(dataContext, nodeContext));
+
+        Assert.Contains(nodeContext.NodePath.ToString(), exception.Message);
+        A.CallTo(fn).MustNotHaveHappened();
+    }
+
+    [Fact]
+    public async Task UnknownDirection_FailsWithConfigurationError_NamingTheNodePath()
+    {
+        var (dataContext, nodeContext) = Prepare("""{ "items": [ 1 ] }""", Config(Key("$", (SortDirection)99)));
+        var fn = A.Fake<NodeDelegate>();
+
+        var exception = await Assert.ThrowsAsync<PipelineConfigurationException>(
+            () => new SortNode(fn).ProcessObjectAsync(dataContext, nodeContext));
+
+        Assert.Contains(nodeContext.NodePath.ToString(), exception.Message);
+        A.CallTo(fn).MustNotHaveHappened();
     }
 }
