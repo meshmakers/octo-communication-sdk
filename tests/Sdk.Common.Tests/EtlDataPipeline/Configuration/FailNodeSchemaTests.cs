@@ -73,7 +73,7 @@ public class FailNodeSchemaTests
     }
 
     [Fact]
-    public void OnlyFail_RejectsUnknownProperties_OtherNodesStayLenient()
+    public void OnlyNodesMarkedStrict_RejectUnknownProperties_OtherNodesStayLenient()
     {
         var nodeSchemas = CompositeSchema.Value["$defs"]!["TransformationNode"]!["oneOf"]!.AsArray();
         var strictNodeTypes = nodeSchemas
@@ -81,8 +81,9 @@ public class FailNodeSchemaTests
                                  && additionalProperties.TryGetValue<bool>(out var allowsAdditional)
                                  && !allowsAdditional)
             .Select(nodeSchema => nodeSchema!["properties"]!["type"]!["const"]!.GetValue<string>())
+            .Order(StringComparer.Ordinal)
             .ToList();
 
-        Assert.Equal(["Fail@1"], strictNodeTypes);
+        Assert.Equal(["Fail@1", "Sort@1", "Take@1"], strictNodeTypes);
     }
 }
