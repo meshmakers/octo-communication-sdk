@@ -10,8 +10,9 @@ internal interface IBufferScheduler
     Task StartAsync(CancellationToken cancellationToken);
 }
 
-internal class BufferScheduler(ILogger<BufferScheduler> logger) : IBufferScheduler
+internal class BufferScheduler(ILogger<BufferScheduler> logger, TimeProvider? timeProvider = null) : IBufferScheduler
 {
+    private readonly TimeProvider _timeProvider = timeProvider ?? TimeProvider.System;
     private readonly Queue<ExecutionItem> _tasks = [];
     private bool _shouldStop;
 
@@ -47,13 +48,17 @@ internal class BufferScheduler(ILogger<BufferScheduler> logger) : IBufferSchedul
         _shouldStop = false;
         while (!_shouldStop && !token.IsCancellationRequested)
         {
-            // we only want to run the oldest task and remove it if it's not the last one.
-            if (_tasks.TryPeek(out var task) && DateTimeOffset.UtcNow - task!.LastExecution >= task.Delay)
-            {
-                HandleRetrieveFromBuffer(task);
-            }
-
+            RunDueTask();
             Thread.Sleep(1_000);
+        }
+    }
+
+    internal void RunDueTask()
+    {
+        // we only want to run the oldest task and remove it if it's not the last one.
+        if (_tasks.TryPeek(out var task) && _timeProvider.GetUtcNow() - task!.LastExecution >= task.Delay)
+        {
+            HandleRetrieveFromBuffer(task);
         }
     }
 
@@ -77,7 +82,7 @@ internal class BufferScheduler(ILogger<BufferScheduler> logger) : IBufferSchedul
 
     private void CompleteRun(ExecutionItem task)
     {
-        task.LastExecution = DateTimeOffset.UtcNow;
+        task.LastExecution = _timeProvider.GetUtcNow();
 
         if (_tasks.Count > 1)
         {

@@ -6,48 +6,69 @@ namespace Sdk.Common.Tests.EtlDataPipeline.Nodes.Load;
 
 public class BufferSchedulerTests
 {
-    [Fact]
-    public async Task ScheduledRun_WhenThePipelineFailsOnPurpose_WaitsForTheDelayAndLogsNoError()
+    private static readonly TimeSpan BufferTime = TimeSpan.FromMinutes(10);
+
+    private readonly ManualTimeProvider _clock = new();
+    private readonly CountingLogger<BufferScheduler> _logger = new();
+    private readonly BufferScheduler _scheduler;
+
+    public BufferSchedulerTests()
     {
-        var logger = new CountingLogger<BufferScheduler>();
-        var scheduler = new BufferScheduler(logger);
-        using var cancellation = new CancellationTokenSource();
-
-        var runs = 0;
-        scheduler.ScheduleOrReplace(() =>
-        {
-            Interlocked.Increment(ref runs);
-            throw new PipelineFailedOnPurposeException("Fail@1[1]", "no gap requests sent", null);
-        }, TimeSpan.FromHours(1));
-
-        await scheduler.StartAsync(cancellation.Token);
-        await Task.Delay(TimeSpan.FromMilliseconds(2_500), TestContext.Current.CancellationToken);
-        await cancellation.CancelAsync();
-
-        Assert.Equal(1, Volatile.Read(ref runs));
-        Assert.Equal(0, logger.ErrorCount);
+        _scheduler = new BufferScheduler(_logger, _clock);
     }
 
     [Fact]
-    public async Task ScheduledRun_WhenTheActionCrashes_LogsAnError()
+    public void ScheduledRun_WhenThePipelineFailsOnPurpose_RunsAgainOnlyAfterTheBufferTime()
     {
-        var logger = new CountingLogger<BufferScheduler>();
-        var scheduler = new BufferScheduler(logger);
-        using var cancellation = new CancellationTokenSource();
+        var runs = 0;
+        _scheduler.ScheduleOrReplace(() =>
+        {
+            runs++;
+            throw new PipelineFailedOnPurposeException("Fail@1[1]", "no gap requests sent", null);
+        }, BufferTime);
 
-        scheduler.ScheduleOrReplace(() => throw new InvalidOperationException("crash"), TimeSpan.FromHours(1));
+        _scheduler.RunDueTask();
+        _clock.Advance(TimeSpan.FromSeconds(1));
+        _scheduler.RunDueTask();
+        var runsWithinTheBufferTime = runs;
+        _clock.Advance(BufferTime);
+        _scheduler.RunDueTask();
 
-        await scheduler.StartAsync(cancellation.Token);
-        await Task.Delay(TimeSpan.FromMilliseconds(500), TestContext.Current.CancellationToken);
-        await cancellation.CancelAsync();
+        Assert.Equal(1, runsWithinTheBufferTime);
+        Assert.Equal(2, runs);
+        Assert.Equal(0, _logger.ErrorCount);
+    }
 
-        Assert.True(logger.ErrorCount >= 1);
+    [Fact]
+    public void ScheduledRun_WhenTheActionCrashes_LogsAnErrorAndRetriesOnTheNextTick()
+    {
+        var runs = 0;
+        _scheduler.ScheduleOrReplace(() =>
+        {
+            runs++;
+            throw new InvalidOperationException("crash");
+        }, BufferTime);
+
+        _scheduler.RunDueTask();
+        _clock.Advance(TimeSpan.FromSeconds(1));
+        _scheduler.RunDueTask();
+
+        Assert.Equal(2, runs);
+        Assert.Equal(2, _logger.ErrorCount);
+    }
+
+    private sealed class ManualTimeProvider : TimeProvider
+    {
+        private DateTimeOffset _utcNow = new(2026, 12, 3, 10, 0, 0, TimeSpan.Zero);
+
+        public override DateTimeOffset GetUtcNow() => _utcNow;
+
+        public void Advance(TimeSpan elapsed) => _utcNow += elapsed;
     }
 
     private sealed class CountingLogger<T> : ILogger<T>
     {
-        private int _errors;
-        public int ErrorCount => Volatile.Read(ref _errors);
+        public int ErrorCount { get; private set; }
 
         public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
 
@@ -58,7 +79,7 @@ public class BufferSchedulerTests
         {
             if (logLevel == LogLevel.Error)
             {
-                Interlocked.Increment(ref _errors);
+                ErrorCount++;
             }
         }
     }

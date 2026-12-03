@@ -13,7 +13,7 @@ public sealed class PipelineFailedOnPurposeException : DataPipelineException
     /// <param name="nodePath">Path of the node that ended the execution</param>
     /// <param name="message">The message of the pipeline author, already redacted</param>
     /// <param name="code">Optional code of the pipeline author, already redacted</param>
-    public PipelineFailedOnPurposeException(string nodePath, string message, string? code)
+    internal PipelineFailedOnPurposeException(string nodePath, string message, string? code)
         : base(string.IsNullOrWhiteSpace(code) ? message : $"{code}: {message}")
     {
         NodePath = nodePath;

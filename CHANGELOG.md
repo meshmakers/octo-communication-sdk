@@ -37,7 +37,8 @@ collect under `Unreleased` until the next communication release train.
   node path and condition path. Inside `ForEach@1` it ends the whole run, also with `continueOnError: true` (never
   collected into `errorsPath`). Values registered as secret are masked in message and code, also inside an object or
   array read from `messagePath`. It throws the new
-  `PipelineFailedOnPurposeException`; the orchestrator logs it as one warning line with node path and message
+  `PipelineFailedOnPurposeException` (public type, internal constructor: only the SDK creates it, always with a
+  redacted message); the orchestrator logs it as one warning line with node path and message
   (no stack trace, no error), and `FromPipelineDataEvent@1`, `FromExecutePipelineCommand@1` and `FromPolling@1` do not
   log it again.
   The schema rejects a `Fail@1` with neither or both of `message`/`messagePath`, with a null or blank message source

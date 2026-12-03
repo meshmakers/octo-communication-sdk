@@ -91,6 +91,27 @@ public class FailNodeTests(NodeFixture fixture) : IClassFixture<NodeFixture>
     }
 
     [Fact]
+    public async Task MessageAndCode_RedactValuesRegisteredAsSecret()
+    {
+        var (dataContext, nodeContext) = Prepare(
+            new FailNodeConfiguration
+            {
+                Message = $"login with {FakeSecret} refused",
+                Code = $"AUTH_{FakeSecret}"
+            },
+            new JsonObject());
+        nodeContext.RegisterSecret(FakeSecret);
+
+        var failure = await Assert.ThrowsAsync<PipelineFailedOnPurposeException>(
+            () => new FailNode(A.Fake<NodeDelegate>()).ProcessObjectAsync(dataContext, nodeContext));
+
+        Assert.DoesNotContain(FakeSecret, failure.Message);
+        Assert.DoesNotContain(FakeSecret, failure.Code!);
+        Assert.Contains("login with ", failure.Message);
+        Assert.StartsWith("AUTH_", failure.Code);
+    }
+
+    [Fact]
     public async Task MessagePath_RedactsValuesRegisteredAsSecret()
     {
         var (dataContext, nodeContext) = Prepare(new FailNodeConfiguration { MessagePath = "$.reason" },

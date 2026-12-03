@@ -224,6 +224,9 @@ OutputData a `SetPipelineExecutionResult@1` stored before (read in the `finally`
   redacted as a tree before it is serialized (JSON escaping would hide a secret from text redaction);
   message and code go through `SecretRegistry.Redact` before the exception is built. The orchestrator's
   per-node catch passes the exception through without `RedactException`, so its type always survives.
+  That is safe because the exception's constructor is internal: only `FailNode` creates it, always with a
+  redacted message and code, so no node of another assembly can carry an unredacted message past the
+  orchestrator.
 - **Condition:** with `conditionPath` only boolean `true` fails; `false`, null and a missing value call
   the next node with the data unchanged; any other value is an ordinary `PipelineExecutionException`
   naming node path and condition path.
