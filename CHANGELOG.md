@@ -42,9 +42,9 @@ collect under `Unreleased` until the next communication release train.
   (no stack trace, no error), and `FromPipelineDataEvent@1`, `FromExecutePipelineCommand@1` and `FromPolling@1` do not
   log it again.
   The schema rejects a `Fail@1` with neither or both of `message`/`messagePath`, with a null or blank message source
-  and with an unknown property, through the new configuration attributes `[NodeRequiresExactlyOneOf]` (a `oneOf` of
-  `required`, plus `type: string`, `minLength: 1` and `pattern: \S`) and `[NodeRejectsUnknownProperties]`
-  (`additionalProperties: false`); every other node stays lenient. The schema rejects a deployment only where the
+  and with an unknown property, through the new configuration attribute `[NodeRequiresExactlyOneOf]` (a `oneOf` of
+  `required`, plus `type: string`, `minLength: 1` and `pattern: \S`) and `[NodeSchemaStrict]`
+  (`additionalProperties: false`, as for `Sort@1` and `Take@1`); nodes without it stay lenient. The schema rejects a deployment only where the
   controller validates pipelines (`EnablePipelineSchemaValidation`, default off); the node checks the same rule at
   run time in every case. Inside `Buffer@1` a `Fail@1` ends the buffer's scheduled run like a completed one: it runs
   again after the buffer time, not every second, and is logged once as a warning, not as an error.

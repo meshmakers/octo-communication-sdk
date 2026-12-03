@@ -11,7 +11,7 @@ namespace Meshmakers.Octo.Sdk.Common.EtlDataPipeline.Nodes.Control;
 /// </summary>
 [NodeName("Fail", 1)]
 [NodeRequiresExactlyOneOf(nameof(Message), nameof(MessagePath))]
-[NodeRejectsUnknownProperties]
+[NodeSchemaStrict]
 public record FailNodeConfiguration : NodeConfiguration
 {
     /// <summary>

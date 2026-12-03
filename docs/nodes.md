@@ -212,8 +212,8 @@ OutputData a `SetPipelineExecutionResult@1` stored before (read in the `finally`
   and `conditionPath`. Both or neither are rejected twice: by the schema at deploy time
   (`[NodeRequiresExactlyOneOf]` injects a `oneOf` of `required` alternatives and `type: string`, `minLength: 1`
   and `pattern: \S` on both properties, so a null or blank value is rejected too) and by the node at run time
-  (`PipelineExecutionException.ConfigurationPropertiesExactlyOneRequired`). `[NodeRejectsUnknownProperties]`
-  keeps `additionalProperties: false` for this node only; every other node stays lenient
+  (`PipelineExecutionException.ConfigurationPropertiesExactlyOneRequired`). `[NodeSchemaStrict]`
+  keeps `additionalProperties: false` for this node, as for `Sort@1` and `Take@1`; nodes without it stay lenient
   (`RemoveAdditionalPropertiesConstraint`). The controller applies the schema only with
   `EnablePipelineSchemaValidation` (default off), and NJsonSchema does not enforce the `type` const that
   separates the node schemas of the composite `oneOf`; `FailNodeSchemaTests` therefore validates a

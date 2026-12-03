@@ -123,7 +123,6 @@ internal class NodeSchemaRegistry : INodeSchemaRegistry
             schemaJson = InjectExecutionClassExtension(schemaJson, isTrigger, executionClass);
             schemaJson = RestoreStrictAdditionalProperties(schemaJson, configType);
             schemaJson = InjectRequiresExactlyOneOf(schemaJson, configType);
-            schemaJson = InjectRejectsUnknownProperties(schemaJson, configType);
         }
         catch (Exception)
         {
@@ -259,19 +258,6 @@ internal class NodeSchemaRegistry : INodeSchemaRegistry
         }
 
         root["oneOf"] = alternatives;
-        return SerializeObject(root);
-    }
-
-    /// <summary>
-    /// Injects "additionalProperties": false for a config type with [NodeRejectsUnknownProperties].
-    /// No-op without the attribute: other nodes stay lenient (see RemoveAdditionalPropertiesConstraint).
-    /// </summary>
-    private static string InjectRejectsUnknownProperties(string schemaJson, Type configType)
-    {
-        if (configType.GetCustomAttribute<NodeRejectsUnknownPropertiesAttribute>() == null) return schemaJson;
-
-        var root = ParseObject(schemaJson);
-        root["additionalProperties"] = false;
         return SerializeObject(root);
     }
 
