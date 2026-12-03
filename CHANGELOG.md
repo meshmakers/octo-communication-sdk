@@ -46,8 +46,9 @@ collect under `Unreleased` until the next communication release train.
   `required`, plus `type: string`, `minLength: 1` and `pattern: \S`) and `[NodeSchemaStrict]`
   (`additionalProperties: false`, as for `Sort@1` and `Take@1`); nodes without it stay lenient. The schema rejects a deployment only where the
   controller validates pipelines (`EnablePipelineSchemaValidation`, default off); the node checks the same rule at
-  run time in every case. Inside `Buffer@1` a `Fail@1` ends the buffer's scheduled run like a completed one: it runs
-  again after the buffer time, not every second, and is logged once as a warning, not as an error.
+  run time in every case. Inside `BufferData@1` a `Fail@1` ends the buffer's scheduled run like a completed one: it
+  runs again after the buffer time, not every second, and is logged once as a warning, not as an error; the chunk being
+  sent stays unsent and goes out with the next run.
 - `AdapterOptions.AssetRepositoryServicesUri` (AB#9563, env `OCTO_ADAPTER__ASSETREPOSITORYSERVICESURI`): optional base
   URI of the asset repository, no default. The mesh adapter's `DeployPipeline@1` deploys through the CK method
   `Pipeline.Deploy-1` when it is set and keeps the REST call while it is empty. Unset stays a supported state.

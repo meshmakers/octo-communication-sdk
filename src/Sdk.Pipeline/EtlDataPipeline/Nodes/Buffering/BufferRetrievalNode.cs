@@ -72,6 +72,10 @@ internal class BufferRetrievalNode(NodeDelegate next, IEdgeDataBuffer<Dictionary
                     buffer.DeleteChunk(closedChunk);
                 }
             }
+            catch (PipelineFailedOnPurposeException)
+            {
+                throw;
+            }
             catch (Exception ex)
             {
                 nodeContext.Error($"Error processing closed chunk: {ex.Message}");

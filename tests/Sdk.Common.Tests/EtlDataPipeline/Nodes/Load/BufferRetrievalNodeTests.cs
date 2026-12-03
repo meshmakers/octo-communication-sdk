@@ -74,6 +74,31 @@ public class BufferRetrievalNodeTests : IDisposable
         Assert.Equal(1, dataContext.Get<int>("$[0].c"));
     }
 
+    [Fact]
+    public async Task ProcessObjectAsync_FailOnPurposeDownstream_EndsTheRunAndKeepsTheChunkUnsent()
+    {
+        var (dataContext, nodeContext) = PrepareDataContext();
+        var dataBuffer = InsertTestData(nodeContext);
+        var failingNext = A.Fake<NodeDelegate>();
+        A.CallTo(() => failingNext(A<IDataContext>._, A<INodeContext>._))
+            .ThrowsAsync(new PipelineFailedOnPurposeException("transformations[0]", "no gap requests sent", null));
+        var retrievalNode = new BufferRetrievalNode(failingNext, dataBuffer);
+
+        var failure = await Assert.ThrowsAsync<PipelineFailedOnPurposeException>(() =>
+            retrievalNode.ProcessObjectAsync(dataContext, nodeContext));
+
+        Assert.Equal("no gap requests sent", failure.Message);
+        var unsentChunks = dataBuffer.GetClosedChunks().ToList();
+        try
+        {
+            Assert.Single(unsentChunks);
+        }
+        finally
+        {
+            unsentChunks.ForEach(unsentChunk => unsentChunk.Dispose());
+        }
+    }
+
     // Regression guard for a close/retrieve race: AddDataPoint used to persist chunk
     // metadata via a fire-and-forget Task.Run, which could land after TryCloseCurrentChunk
     // and revert the chunk's persisted State from Closed back to Open — making the chunk

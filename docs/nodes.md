@@ -236,11 +236,13 @@ OutputData a `SetPipelineExecutionResult@1` stored before (read in the `finally`
   and no error; the per-node catch logs nothing for it. `FromPipelineDataEvent@1`,
   `FromExecutePipelineCommand@1` (detached completion) and `PollingService` (`FromPolling@1`) skip their
   own error line for it. Triggers of other hosts that log a failed execution should do the same.
-- **Buffer:** the transformations of `Buffer@1` run as a scheduled run of `BufferScheduler` with no
-  execution record. A `Fail@1` there ends that run like a completed one: it runs again after the buffer
-  time instead of on the next one-second tick, and the scheduler logs no error for it.
+- **Buffer:** the transformations of `BufferData@1` run as a scheduled run of `BufferScheduler` with no
+  execution record, behind the internal `BufferRetrievalNode`. That node passes a `Fail@1` on instead of
+  logging it as a chunk error: the chunk being sent stays unsent (sent again by the next run) and later
+  chunks wait for the next run. The scheduler ends the run like a completed one: it runs again after the
+  buffer time instead of on the next one-second tick, and logs no error for it.
 
 Tests: `FailNodeTests` (node behaviour), `FailNodePipelineTests` (orchestrator, ForEach, log levels,
 execution record through `AdapterTriggerContext`), `FailNodeSchemaTests` (deploy-time validation as the
 controller does it), and the trigger tests `FromPipelineDataEventNodeTests`,
-`FromExecutePipelineCommandNodeTests`, `PollingServiceTests` and `BufferSchedulerTests`.
+`FromExecutePipelineCommandNodeTests`, `PollingServiceTests`, `BufferSchedulerTests` and `BufferRetrievalNodeTests`.
