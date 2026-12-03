@@ -139,3 +139,6 @@ These rules bind new and changed code. Known exceptions in existing code are nam
 - **A released node version keeps its behaviour.** A change that alters what `Name@N` does ships as `Name@N+1`; a new
   option is optional with a neutral default and inert unless configured, and a new operation value is appended. See
   `docs/nodes.md`.
+- **Node schemas are lenient unless a new node opts in.** `[NodeSchemaStrict]` (unknown properties rejected at deploy
+  time) goes only on a new node configuration, never on a released one. See
+  `docs/pipeline-and-adapter-framework.md`.

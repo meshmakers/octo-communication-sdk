@@ -7,9 +7,31 @@ collect under `Unreleased` until the next communication release train.
 
 ### Added
 
+- New transformation node `Take@1` (AB#9943, Feature AB#5953): keeps `count` items of the array at `path` after
+  skipping `skip` items, in input order, and writes them to `targetPath`. `countPath` and `skipPath` read the numbers
+  from the data context and take precedence; their value must be a non-negative integer, else the node fails naming
+  node and path. `count` 0 or less gives an empty array, a count beyond the list the whole remaining list. Missing,
+  null and non-array input as `Sort@1`. The schema requires `count` or `countPath` and rejects unknown properties.
+  Details: `docs/nodes.md`.
+
+- New transformation node `Sort@1` (AB#9942, Feature AB#5953): orders the array at `path` by one or more `keys`
+  (`keyPath` relative to the item, `$` for arrays of simple values; `direction` `Ascending` (default) or
+  `Descending`) and writes it to `targetPath`. Stable; numbers numeric, strings ordinal, ISO 8601 date-time and date
+  strings chronological; mixed types grouped as numbers, strings, objects, arrays, booleans, date-times (reversed for
+  a descending key); null and missing keys last in both directions. An empty array gives an empty array, a missing
+  or null array leaves the target unchanged, any other value fails the node naming its path. The schema rejects a
+  definition without keys, with an empty `keyPath` or an unknown `direction`. Details: `docs/nodes.md`.
+
+- The generated pipeline schema refers the nodes of Switch@1 `cases[].transformations` and `default` (every
+  property of a transformation node typed `NodeConfiguration`) to `$defs/TransformationNode` (AB#9943, Feature
+  AB#5953), as it does for `transformations`, so the deploy-time schema validation checks those nodes against
+  their own type; before, they were checked only against the empty base record and any node passed there.
+  Details: `docs/pipeline-and-adapter-framework.md`.
+
 - `AdapterOptions.AssetRepositoryServicesUri` (AB#9563, env `OCTO_ADAPTER__ASSETREPOSITORYSERVICESURI`): optional base
   URI of the asset repository, no default. The mesh adapter's `DeployPipeline@1` deploys through the CK method
   `Pipeline.Deploy-1` when it is set and keeps the REST call while it is empty. Unset stays a supported state.
+
 - New package `Meshmakers.Octo.Sdk.PostgreSqlNodes` with the load node `PostgreSqlWrite@1` (AB#10172, Feature
   AB#8674): upserts or deletes rows of an external PostgreSQL table by key columns. The rows of one execution are one
   transaction; on an error it is rolled back and the execution fails. Values are bound parameters, table and column
