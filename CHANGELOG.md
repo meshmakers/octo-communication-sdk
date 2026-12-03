@@ -22,6 +22,10 @@ collect under `Unreleased` until the next communication release train.
   or null array leaves the target unchanged, any other value fails the node naming its path. The schema rejects a
   definition without keys, with an empty `keyPath` or an unknown `direction`. Details: `docs/nodes.md`.
 
+- `AdapterOptions.AssetRepositoryServicesUri` (AB#9563, env `OCTO_ADAPTER__ASSETREPOSITORYSERVICESURI`): optional base
+  URI of the asset repository, no default. The mesh adapter's `DeployPipeline@1` deploys through the CK method
+  `Pipeline.Deploy-1` when it is set and keeps the REST call while it is empty. Unset stays a supported state.
+
 - New package `Meshmakers.Octo.Sdk.PostgreSqlNodes` with the load node `PostgreSqlWrite@1` (AB#10172, Feature
   AB#8674): upserts or deletes rows of an external PostgreSQL table by key columns. The rows of one execution are one
   transaction; on an error it is rolled back and the execution fails. Values are bound parameters, table and column
