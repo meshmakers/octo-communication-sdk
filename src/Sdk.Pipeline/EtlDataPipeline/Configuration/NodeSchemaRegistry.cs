@@ -231,9 +231,13 @@ internal class NodeSchemaRegistry : INodeSchemaRegistry
         return SerializeObject(root);
     }
 
+    private const string NonWhitespacePattern = "\\S";
+
     /// <summary>
     /// Injects the [NodeRequiresExactlyOneOf] attribute as a "oneOf" of "required" alternatives, one per
-    /// property, so a definition with none or several of them fails validation. No-op without the attribute.
+    /// property, so a definition with none or several of them fails validation. Each of these properties must be a
+    /// string with at least one non-whitespace character: null and blank values are rejected like at run time.
+    /// No-op without the attribute.
     /// </summary>
     private static string InjectRequiresExactlyOneOf(string schemaJson, Type configType)
     {
@@ -248,7 +252,9 @@ internal class NodeSchemaRegistry : INodeSchemaRegistry
             alternatives.Add(new JsonObject { ["required"] = new JsonArray(camelName) });
             if (root["properties"]?[camelName] is JsonObject propertySchema)
             {
+                propertySchema["type"] = "string";
                 propertySchema["minLength"] = 1;
+                propertySchema["pattern"] = NonWhitespacePattern;
             }
         }
 

@@ -63,17 +63,26 @@ internal class BufferScheduler(ILogger<BufferScheduler> logger) : IBufferSchedul
         {
             logger.LogInformation("Running buffer retrieval task.");
             task.Action().ConfigureAwait(false).GetAwaiter().GetResult();
-            task.LastExecution = DateTimeOffset.UtcNow;
-
-            if (_tasks.Count > 1)
-            {
-                logger.LogInformation("Ran task the last time. Removing it.");
-                _ = _tasks.Dequeue();
-            }
+            CompleteRun(task);
+        }
+        catch (PipelineFailedOnPurposeException)
+        {
+            CompleteRun(task);
         }
         catch (Exception ex)
         {
             logger.LogError(ex, "Failed to run task.");
+        }
+    }
+
+    private void CompleteRun(ExecutionItem task)
+    {
+        task.LastExecution = DateTimeOffset.UtcNow;
+
+        if (_tasks.Count > 1)
+        {
+            logger.LogInformation("Ran task the last time. Removing it.");
+            _ = _tasks.Dequeue();
         }
     }
 

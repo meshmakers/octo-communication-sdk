@@ -210,8 +210,8 @@ OutputData a `SetPipelineExecutionResult@1` stored before (read in the `finally`
 
 - **Configuration:** exactly one of `message` and `messagePath` (blank counts as not set), optional `code`
   and `conditionPath`. Both or neither are rejected twice: by the schema at deploy time
-  (`[NodeRequiresExactlyOneOf]` injects a `oneOf` of `required` alternatives and `minLength: 1` on both
-  properties; a YAML null still counts as present there) and by the node at run time
+  (`[NodeRequiresExactlyOneOf]` injects a `oneOf` of `required` alternatives and `type: string`, `minLength: 1`
+  and `pattern: \S` on both properties, so a null or blank value is rejected too) and by the node at run time
   (`PipelineExecutionException.ConfigurationPropertiesExactlyOneRequired`). `[NodeRejectsUnknownProperties]`
   keeps `additionalProperties: false` for this node only; every other node stays lenient
   (`RemoveAdditionalPropertiesConstraint`). The controller applies the schema only with
@@ -233,8 +233,11 @@ OutputData a `SetPipelineExecutionResult@1` stored before (read in the `finally`
   and no error; the per-node catch logs nothing for it. `FromPipelineDataEvent@1`,
   `FromExecutePipelineCommand@1` (detached completion) and `PollingService` (`FromPolling@1`) skip their
   own error line for it. Triggers of other hosts that log a failed execution should do the same.
+- **Buffer:** the transformations of `Buffer@1` run as a scheduled run of `BufferScheduler` with no
+  execution record. A `Fail@1` there ends that run like a completed one: it runs again after the buffer
+  time instead of on the next one-second tick, and the scheduler logs no error for it.
 
 Tests: `FailNodeTests` (node behaviour), `FailNodePipelineTests` (orchestrator, ForEach, log levels,
 execution record through `AdapterTriggerContext`), `FailNodeSchemaTests` (deploy-time validation as the
 controller does it), and the trigger tests `FromPipelineDataEventNodeTests`,
-`FromExecutePipelineCommandNodeTests` and `PollingServiceTests`.
+`FromExecutePipelineCommandNodeTests`, `PollingServiceTests` and `BufferSchedulerTests`.
