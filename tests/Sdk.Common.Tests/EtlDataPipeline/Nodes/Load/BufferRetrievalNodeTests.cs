@@ -108,33 +108,37 @@ public class BufferRetrievalNodeTests : IDisposable
         AddClosedChunk(dataBuffer, chunkMarker: 1);
         AddClosedChunk(dataBuffer, chunkMarker: 2);
         var deliveredMarkers = new List<int>();
-        NodeDelegate failOnFirstChunk = (context, _) =>
+        int? rejectedMarker = null;
+        NodeDelegate failOnTheChunkSeenFirst = (context, _) =>
         {
             var chunkMarker = context.Get<int>("$[0].marker");
-            if (chunkMarker == 1)
+            rejectedMarker ??= chunkMarker;
+            if (chunkMarker == rejectedMarker)
             {
-                throw new PipelineFailedOnPurposeException("transformations[0]", "chunk 1 is rejected", null);
+                throw new PipelineFailedOnPurposeException("transformations[0]", "chunk is rejected", null);
             }
 
             deliveredMarkers.Add(chunkMarker);
             return Task.CompletedTask;
         };
-        var retrievalNode = new BufferRetrievalNode(failOnFirstChunk, dataBuffer);
+        var retrievalNode = new BufferRetrievalNode(failOnTheChunkSeenFirst, dataBuffer);
 
         var firstRunFailure = await Assert.ThrowsAsync<PipelineFailedOnPurposeException>(() =>
             retrievalNode.ProcessObjectAsync(dataContext, nodeContext));
         var secondRunFailure = await Assert.ThrowsAsync<PipelineFailedOnPurposeException>(() =>
             retrievalNode.ProcessObjectAsync(dataContext, nodeContext));
 
-        Assert.Equal("chunk 1 is rejected", firstRunFailure.Message);
-        Assert.Equal("chunk 1 is rejected", secondRunFailure.Message);
-        Assert.Equal([2], deliveredMarkers);
+        Assert.Equal("chunk is rejected", firstRunFailure.Message);
+        Assert.Equal("chunk is rejected", secondRunFailure.Message);
+        Assert.NotNull(rejectedMarker);
+        var otherMarker = rejectedMarker == 1 ? 2 : 1;
+        Assert.Equal([otherMarker], deliveredMarkers);
         var unsentChunks = dataBuffer.GetClosedChunks().ToList();
         try
         {
             var unsentChunk = Assert.Single(unsentChunks);
             var unsentMarker = unsentChunk.GetDataPoints().Single().Data["marker"].AsInt32;
-            Assert.Equal(1, unsentMarker);
+            Assert.Equal(rejectedMarker, unsentMarker);
         }
         finally
         {

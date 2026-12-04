@@ -53,7 +53,7 @@ collect under `Unreleased` until the next communication release train.
   runs again after the buffer time, not every second, and is logged once as a warning, not as an error; the chunk being
   sent stays unsent and goes out with the next run, the later chunks are still sent in the same run, so a `Fail@1`
   that repeats on one chunk never stalls the buffer. A secret used as a property name in the `messagePath` value is
-  masked as well.
+  masked as well, unless the secret contains a quote, a backslash or a control character (JSON still escapes those).
 - `AdapterOptions.AssetRepositoryServicesUri` (AB#9563, env `OCTO_ADAPTER__ASSETREPOSITORYSERVICESURI`): optional base
   URI of the asset repository, no default. The mesh adapter's `DeployPipeline@1` deploys through the CK method
   `Pipeline.Deploy-1` when it is set and keeps the REST call while it is empty. Unset stays a supported state.
