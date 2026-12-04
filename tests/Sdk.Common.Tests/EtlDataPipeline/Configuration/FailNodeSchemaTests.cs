@@ -73,6 +73,18 @@ public class FailNodeSchemaTests
     }
 
     [Fact]
+    public void Description_NamesBothMessageSources()
+    {
+        var nodeSchemas = CompositeSchema.Value["$defs"]!["TransformationNode"]!["oneOf"]!.AsArray();
+        var failNodeSchema = nodeSchemas.Single(candidate =>
+            candidate!["properties"]!["type"]!["const"]!.GetValue<string>() == "Fail@1")!;
+
+        var description = failNodeSchema["description"]!.GetValue<string>();
+
+        Assert.Contains("Exactly one of message and messagePath is set", description);
+    }
+
+    [Fact]
     public void OnlyNodesMarkedStrict_RejectUnknownProperties_OtherNodesStayLenient()
     {
         var nodeSchemas = CompositeSchema.Value["$defs"]!["TransformationNode"]!["oneOf"]!.AsArray();

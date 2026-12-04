@@ -7,7 +7,7 @@ using Meshmakers.Octo.Sdk.Common.Services;
 namespace Meshmakers.Octo.Sdk.Common.EtlDataPipeline.Nodes.Control;
 
 /// <summary>
-/// Configuration for the Fail node. Exactly one of <see cref="Message" /> and <see cref="MessagePath" /> is set;
+/// Configuration for the Fail node. Exactly one of <c>message</c> and <c>messagePath</c> is set;
 /// the pipeline schema rejects both, neither and unknown properties at deploy time.
 /// </summary>
 [NodeName("Fail", 1)]
