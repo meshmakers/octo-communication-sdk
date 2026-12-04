@@ -1,3 +1,4 @@
+using System.Runtime.ExceptionServices;
 using System.Text.Json.Nodes;
 using LiteDB;
 using Meshmakers.Octo.Sdk.Common.EtlDataPipeline.Configuration;
@@ -30,6 +31,7 @@ internal class BufferRetrievalNode(NodeDelegate next, IEdgeDataBuffer<Dictionary
         buffer.TryCloseCurrentChunk(true);
 
         var c = nodeContext.GetNodeConfiguration<BufferRetrievalNodeConfiguration>();
+        ExceptionDispatchInfo? firstFailureOnPurpose = null;
 
         // Loop through each closed chunk
         foreach (var closedChunk in buffer.GetClosedChunks().ToList())
@@ -72,9 +74,9 @@ internal class BufferRetrievalNode(NodeDelegate next, IEdgeDataBuffer<Dictionary
                     buffer.DeleteChunk(closedChunk);
                 }
             }
-            catch (PipelineFailedOnPurposeException)
+            catch (PipelineFailedOnPurposeException failedOnPurpose)
             {
-                throw;
+                firstFailureOnPurpose ??= ExceptionDispatchInfo.Capture(failedOnPurpose);
             }
             catch (Exception ex)
             {
@@ -85,6 +87,8 @@ internal class BufferRetrievalNode(NodeDelegate next, IEdgeDataBuffer<Dictionary
                 closedChunk.Dispose();
             }
         }
+
+        firstFailureOnPurpose?.Throw();
     }
 
     private static IEnumerable<Dictionary<string, BsonValue>[]> Chunks(

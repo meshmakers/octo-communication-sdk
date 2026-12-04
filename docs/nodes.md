@@ -215,9 +215,9 @@ OutputData a `SetPipelineExecutionResult@1` stored before (read in the `finally`
   (`PipelineExecutionException.ConfigurationPropertiesExactlyOneRequired`). `[NodeSchemaStrict]`
   keeps `additionalProperties: false` for this node, as for `Sort@1` and `Take@1`; nodes without it stay lenient
   (`RemoveAdditionalPropertiesConstraint`). The controller applies the schema only with
-  `EnablePipelineSchemaValidation` (default off), and NJsonSchema does not enforce the `type` const that
-  separates the node schemas of the composite `oneOf`; `FailNodeSchemaTests` therefore validates a
-  definition against the schema of the node it names.
+  `EnablePipelineSchemaValidation` (default off). The node itself does not check for unknown properties: at run
+  time an unknown property fails when the adapter loads the pipeline definition, before any node runs.
+  `FailNodeSchemaTests` validates a definition against the schema of the node it names.
 - **Error message format, fixed:** `<code>: <message>` with a code, `<message>` without. `messagePath`
   uses a string as it is and any other value as compact JSON; a missing or null value gives
   `No message found at path '<messagePath>'` and still fails the run. A value from `messagePath` is
@@ -240,9 +240,11 @@ OutputData a `SetPipelineExecutionResult@1` stored before (read in the `finally`
   (`FromPolling@1`) use it here, the mesh adapter's trigger context and triggers there.
 - **Buffer:** the transformations of `BufferData@1` run as a scheduled run of `BufferScheduler` with no
   execution record, behind the internal `BufferRetrievalNode`. That node passes a `Fail@1` on instead of
-  logging it as a chunk error: the chunk being sent stays unsent (sent again by the next run) and later
-  chunks wait for the next run. The scheduler ends the run like a completed one: it runs again after the
-  buffer time instead of on the next one-second tick, and logs no error for it.
+  logging it as a chunk error: the chunk being sent stays unsent and is sent again by the next run, the
+  later chunks are still sent in the same run, and the first failure is passed on after the last chunk. A
+  `Fail@1` that repeats on the same chunk therefore holds back only that chunk, never the buffer. The
+  scheduler ends the run like a completed one: it runs again after the buffer time instead of on the next
+  one-second tick, and logs no error for it.
 
 Tests: `FailNodeTests` (node behaviour), `FailNodePipelineTests` (orchestrator, ForEach, log levels,
 execution record through `AdapterTriggerContext`), `FailNodeSchemaTests` (deploy-time validation as the

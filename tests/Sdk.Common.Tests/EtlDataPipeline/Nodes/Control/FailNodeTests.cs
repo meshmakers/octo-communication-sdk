@@ -140,6 +140,21 @@ public class FailNodeTests(NodeFixture fixture) : IClassFixture<NodeFixture>
         Assert.Contains("apiKey", failure.Message);
     }
 
+    [Fact]
+    public async Task MessagePath_RedactsASecretUsedAsAPropertyNameWithJsonEscapedCharacters()
+    {
+        const string secretWithJsonEscapedCharacters = "fake+key&value<42>";
+        var (dataContext, nodeContext) = Prepare(new FailNodeConfiguration { MessagePath = "$.request" },
+            new JsonObject { ["request"] = new JsonObject { [secretWithJsonEscapedCharacters] = "set" } });
+        nodeContext.RegisterSecret(secretWithJsonEscapedCharacters);
+
+        var failure = await Assert.ThrowsAsync<PipelineFailedOnPurposeException>(
+            () => new FailNode(A.Fake<NodeDelegate>()).ProcessObjectAsync(dataContext, nodeContext));
+
+        Assert.DoesNotContain("fake", failure.Message);
+        Assert.Contains("set", failure.Message);
+    }
+
     [Theory]
     [InlineData(true, true)]
     [InlineData(false, false)]

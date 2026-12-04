@@ -1,3 +1,4 @@
+using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Meshmakers.Octo.Sdk.Common.EtlDataPipeline.Configuration;
@@ -46,6 +47,9 @@ public record FailNodeConfiguration : NodeConfiguration
 [NodeConfiguration(typeof(FailNodeConfiguration))]
 public class FailNode(NodeDelegate next) : IPipelineNode
 {
+    private static readonly JsonSerializerOptions UnescapedJsonOptions =
+        new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
+
     /// <inheritdoc />
     public async Task ProcessObjectAsync(IDataContext dataContext, INodeContext nodeContext)
     {
@@ -106,6 +110,6 @@ public class FailNode(NodeDelegate next) : IPipelineNode
 
         return messageValue.GetValueKind() == JsonValueKind.String
             ? messageValue.GetValue<string>()
-            : messageValue.ToJsonString();
+            : messageValue.ToJsonString(UnescapedJsonOptions);
     }
 }
