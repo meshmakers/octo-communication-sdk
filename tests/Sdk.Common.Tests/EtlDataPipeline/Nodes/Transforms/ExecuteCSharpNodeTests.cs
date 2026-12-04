@@ -1079,7 +1079,7 @@ public class ExecuteCSharpNodeTests(NodeFixture fixture) : IClassFixture<NodeFix
         }
         finally
         {
-            try { File.Delete(path); } catch (IOException) { /* still mapped on some platforms */ }
+            try { File.Delete(path); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { /* still mapped on some platforms */ }
         }
     }
 
