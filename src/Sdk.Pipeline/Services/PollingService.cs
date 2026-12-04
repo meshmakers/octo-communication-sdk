@@ -99,10 +99,6 @@ public class PollingService : IPollingService
             {
                 await pollingItem.Action();
             }
-            catch (PipelineFailedOnPurposeException)
-            {
-                // Logged as a warning by the orchestrator: an expected outcome, not a crash.
-            }
             catch (PipelineExecutionException)
             {
                 // Pipeline may have been unregistered during shutdown/reconfiguration.
@@ -111,7 +107,7 @@ public class PollingService : IPollingService
             catch (Exception ex)
             {
                 // All exceptions must be caught in async void to prevent crashing the process.
-                _logger.LogError(ex, "Unhandled exception in polling callback");
+                _logger.LogPipelineRunFailure(ex, "Unhandled exception in polling callback");
             }
             finally
             {

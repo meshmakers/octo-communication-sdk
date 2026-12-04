@@ -135,13 +135,9 @@ public class FromExecutePipelineCommandNode(IEventHubControl eventHubControl)
         {
             await context.EndExecutePipelineAsync(pipelineExecutionId);
         }
-        catch (PipelineFailedOnPurposeException)
-        {
-            // Logged as a warning by the orchestrator: an expected outcome, not a crash.
-        }
         catch (Exception ex)
         {
-            context.NodeContext.Error(ex,
+            context.NodeContext.PipelineRunFailure(ex,
                 "[{TenantId}] Pipeline execution '{PipelineExecutionId}' failed after detached completion",
                 tenantId, pipelineExecutionId);
         }

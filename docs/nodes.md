@@ -222,20 +222,22 @@ OutputData a `SetPipelineExecutionResult@1` stored before (read in the `finally`
   uses a string as it is and any other value as compact JSON; a missing or null value gives
   `No message found at path '<messagePath>'` and still fails the run. A value from `messagePath` is
   redacted as a tree before it is serialized (JSON escaping would hide a secret from text redaction);
-  message and code go through `SecretRegistry.Redact` before the exception is built. The orchestrator's
-  per-node catch passes the exception through without `RedactException`, so its type always survives.
-  That is safe because the exception's constructor is internal: only `FailNode` creates it, always with a
-  redacted message and code, so no node of another assembly can carry an unredacted message past the
-  orchestrator.
+  message and code go through `SecretRegistry.Redact` before the exception is built. The exception's
+  constructor is internal, so only the SDK creates it. The orchestrator still passes it through
+  `RedactException` in its per-node catch and again before the warning line, as every other
+  `DataPipelineException`: `PipelineSecretRegistry` copies it as a `PipelineFailedOnPurposeException`
+  (node path kept, message and code masked), so its type survives redaction.
 - **Condition:** with `conditionPath` only boolean `true` fails; `false`, null and a missing value call
   the next node with the data unchanged; any other value is an ordinary `PipelineExecutionException`
   naming node path and condition path.
 - **Loops:** the exception passes every control node unchanged and ends the whole run. `ForEach@1`
   with `continueOnError: true` does not collect it into the iteration errors or `errorsPath`.
 - **Logging:** `EtlDataOrchestrator` logs one warning `Pipeline ended as failed by node <path>: <message>`
-  and no error; the per-node catch logs nothing for it. `FromPipelineDataEvent@1`,
-  `FromExecutePipelineCommand@1` (detached completion) and `PollingService` (`FromPolling@1`) skip their
-  own error line for it. Triggers of other hosts that log a failed execution should do the same.
+  and no error; the per-node catch logs nothing for it. Hosts and triggers log a failed run through
+  `PipelineRunFailureLogging` (`ILogger.LogPipelineRunFailure`, `INodeContext.PipelineRunFailure`): an
+  error with the exception for any failure, nothing for a Fail@1, whose warning the orchestrator wrote.
+  `FromPipelineDataEvent@1`, `FromExecutePipelineCommand@1` (detached completion) and `PollingService`
+  (`FromPolling@1`) use it here, the mesh adapter's trigger context and triggers there.
 - **Buffer:** the transformations of `BufferData@1` run as a scheduled run of `BufferScheduler` with no
   execution record, behind the internal `BufferRetrievalNode`. That node passes a `Fail@1` on instead of
   logging it as a chunk error: the chunk being sent stays unsent (sent again by the next run) and later

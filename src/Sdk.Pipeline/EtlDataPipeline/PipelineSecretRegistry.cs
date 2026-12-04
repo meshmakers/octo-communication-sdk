@@ -144,6 +144,11 @@ public sealed class PipelineSecretRegistry
 
     private Exception CopyRedacted(Exception exception)
     {
+        if (exception is PipelineFailedOnPurposeException failedOnPurpose)
+        {
+            return failedOnPurpose.Redacted(Redact);
+        }
+
         var inner = exception.InnerException == null ? null : CopyRedacted(exception.InnerException);
         var message = Redact(exception.Message) ?? string.Empty;
         if (exception is DataPipelineException)

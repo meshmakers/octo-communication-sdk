@@ -17,7 +17,15 @@ public sealed class PipelineFailedOnPurposeException : DataPipelineException
         : base(string.IsNullOrWhiteSpace(code) ? message : $"{code}: {message}")
     {
         NodePath = nodePath;
+        AuthorMessage = message;
         Code = string.IsNullOrWhiteSpace(code) ? null : code;
+    }
+
+    private string AuthorMessage { get; }
+
+    internal PipelineFailedOnPurposeException Redacted(Func<string?, string?> redact)
+    {
+        return new PipelineFailedOnPurposeException(NodePath, redact(AuthorMessage) ?? string.Empty, redact(Code));
     }
 
     /// <summary>

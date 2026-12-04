@@ -38,9 +38,11 @@ collect under `Unreleased` until the next communication release train.
   collected into `errorsPath`). Values registered as secret are masked in message and code, also inside an object or
   array read from `messagePath`. It throws the new
   `PipelineFailedOnPurposeException` (public type, internal constructor: only the SDK creates it, always with a
-  redacted message); the orchestrator logs it as one warning line with node path and message
-  (no stack trace, no error), and `FromPipelineDataEvent@1`, `FromExecutePipelineCommand@1` and `FromPolling@1` do not
-  log it again.
+  redacted message); the orchestrator redacts it again like every pipeline exception (the copy keeps the type and the
+  node path) and logs it as one warning line with node path and message (no stack trace, no error). The new public
+  `PipelineRunFailureLogging` (`ILogger.LogPipelineRunFailure`, `INodeContext.PipelineRunFailure`, `IsFailedOnPurpose`)
+  is the one rule for hosts and triggers: an error with the exception for any failed run, nothing for a Fail@1;
+  `FromPipelineDataEvent@1`, `FromExecutePipelineCommand@1` and `FromPolling@1` use it.
   The schema rejects a `Fail@1` with neither or both of `message`/`messagePath`, with a null or blank message source
   and with an unknown property, through the new configuration attribute `[NodeRequiresExactlyOneOf]` (a `oneOf` of
   `required`, plus `type: string`, `minLength: 1` and `pattern: \S`) and `[NodeSchemaStrict]`

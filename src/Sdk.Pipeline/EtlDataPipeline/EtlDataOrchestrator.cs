@@ -162,10 +162,6 @@ public class EtlDataOrchestrator : IEtlDataOrchestrator
                             await node!.ProcessObjectAsync(ds, nodeContext);
                         }
                     }
-                    catch (PipelineFailedOnPurposeException)
-                    {
-                        throw;
-                    }
                     catch (DataPipelineException e)
                     {
                         // AB#5538: the message travels to the execution log and to the error message
@@ -195,9 +191,16 @@ public class EtlDataOrchestrator : IEtlDataOrchestrator
         }
         catch (PipelineFailedOnPurposeException failedOnPurpose)
         {
+            var redacted = (PipelineFailedOnPurposeException)rootNodeContext.SecretRegistry.RedactException(
+                failedOnPurpose);
             rootNodeContext.Warning("Pipeline ended as failed by node {FailNodePath}: {FailMessage}",
-                failedOnPurpose.NodePath, failedOnPurpose.Message);
-            throw;
+                redacted.NodePath, redacted.Message);
+            if (ReferenceEquals(redacted, failedOnPurpose))
+            {
+                throw;
+            }
+
+            throw redacted;
         }
         catch (Exception e)
         {
