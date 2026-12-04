@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using Microsoft.Extensions.Logging;
+using Meshmakers.Octo.Sdk.Common.EtlDataPipeline;
 
 namespace Meshmakers.Octo.Sdk.Common.Services;
 
@@ -106,7 +107,7 @@ public class PollingService : IPollingService
             catch (Exception ex)
             {
                 // All exceptions must be caught in async void to prevent crashing the process.
-                _logger.LogError(ex, "Unhandled exception in polling callback");
+                _logger.LogPipelineRunFailure(ex, "Unhandled exception in polling callback");
             }
             finally
             {

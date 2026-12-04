@@ -73,7 +73,7 @@ internal class FromPipelineDataEventNode(IEventHubControl eventHubControl)
                 }
                 catch (Exception ex)
                 {
-                    context.NodeContext.Error(ex, "Pipeline execution failed for pipeline data event");
+                    context.NodeContext.PipelineRunFailure(ex, "Pipeline execution failed for pipeline data event");
                 }
             });
 
