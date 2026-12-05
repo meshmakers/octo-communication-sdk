@@ -147,6 +147,7 @@ public sealed class AdapterBuilderExitCodeTests : IDisposable
         var memoryTarget = CaptureLogInMemory();
 
         CreateAdapterBuilder().Run([],
+            configuration => configuration.AddInMemoryCollection(HealthyAdapterConfiguration()),
             (_, services) =>
             {
                 RegisterMinimalAdapter(services);
@@ -157,6 +158,57 @@ public sealed class AdapterBuilderExitCodeTests : IDisposable
 
         Assert.Null(_terminatedWithExitCode);
         Assert.DoesNotContain(memoryTarget.Logs, line => line.StartsWith("ERROR|", StringComparison.Ordinal));
+    }
+
+    /// <summary>
+    ///     AB#10402: the order CI hit by chance, made deterministic. The stop is requested only after the
+    ///     adapter execution service has begun to start, so it lands while the adapter is still connecting to
+    ///     its (unreachable) hub. A stop before communication started is a normal shutdown, not an error.
+    /// </summary>
+    [Fact]
+    public void AHealthyAdapterThatIsStoppedWhileItConnectsToItsHubLogsNoError()
+    {
+        var memoryTarget = CaptureLogInMemory();
+        var adapterStarting = SignalWhenLogged(AdapterStartingMessage);
+
+        CreateAdapterBuilder().Run([],
+            configuration => configuration.AddInMemoryCollection(HealthyAdapterConfiguration()),
+            (_, services) =>
+            {
+                RegisterMinimalAdapter(services);
+                services.AddSingleton<IHostedService>(_ => new RunsUntilStoppedService());
+                services.AddSingleton<IHostedService>(_ => new RunsUntilStoppedService());
+                services.AddSingleton<IHostedService>(provider => new StopWhenSignalledService(
+                    provider.GetRequiredService<IHostApplicationLifetime>(), adapterStarting.Task));
+            });
+
+        Assert.True(adapterStarting.Task.IsCompletedSuccessfully,
+            "The adapter execution service never began to start, so the stop did not land while it connected.");
+        Assert.Null(_terminatedWithExitCode);
+        Assert.DoesNotContain(memoryTarget.Logs, line => line.StartsWith("ERROR|", StringComparison.Ordinal));
+    }
+
+    /// <summary>
+    ///     A dedicated adapter with its identity set and a hub endpoint nothing listens on: the adapter
+    ///     execution service is configured like a real one and keeps connecting until it is stopped. Without
+    ///     an AdapterRtId it would log a configuration error whenever it got to run before the stop (AB#10402).
+    /// </summary>
+    private static Dictionary<string, string?> HealthyAdapterConfiguration() => new()
+    {
+        ["Adapter:AdapterRtId"] = "65d5e1c1a1b2c3d4e5f60718",
+        ["Adapter:AdapterCkTypeId"] = "System.Communication/Adapter",
+        ["Adapter:DedicatedTenantId"] = "exitcodetests",
+        ["Adapter:CommunicationControllerServicesUri"] = "http://127.0.0.1:9/"
+    };
+
+    private const string AdapterStartingMessage = "Starting adapter...";
+
+    private static TaskCompletionSource SignalWhenLogged(string message)
+    {
+        var signal = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        LogManager.Configuration!.AddRuleForAllLevels(new SignalTarget(message, signal));
+        LogManager.ReconfigExistingLoggers();
+        return signal;
     }
 
     private static MemoryTarget CaptureLogInMemory()
@@ -192,6 +244,38 @@ public sealed class AdapterBuilderExitCodeTests : IDisposable
         }
 
         public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+    }
+
+    private sealed class StopWhenSignalledService(IHostApplicationLifetime applicationLifetime, Task signal)
+        : IHostedService
+    {
+        private static readonly TimeSpan SignalTimeout = TimeSpan.FromSeconds(30);
+
+        public Task StartAsync(CancellationToken cancellationToken)
+        {
+            applicationLifetime.ApplicationStarted.Register(() => _ = StopWhenSignalledAsync());
+            return Task.CompletedTask;
+        }
+
+        public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+
+        private async Task StopWhenSignalledAsync()
+        {
+            // Stop in any case, so a missing signal fails the test's assertion instead of hanging it.
+            await Task.WhenAny(signal, Task.Delay(SignalTimeout));
+            applicationLifetime.StopApplication();
+        }
+    }
+
+    private sealed class SignalTarget(string message, TaskCompletionSource signal) : Target
+    {
+        protected override void Write(LogEventInfo logEvent)
+        {
+            if (string.Equals(logEvent.FormattedMessage, message, StringComparison.Ordinal))
+            {
+                signal.TrySetResult();
+            }
+        }
     }
 
     private sealed class StopOnStartService(IHostApplicationLifetime applicationLifetime) : IHostedService

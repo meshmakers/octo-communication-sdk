@@ -603,6 +603,14 @@ public class AdapterExecutionService : IAdapterHubCallbacks
 
             await StartCommunicationAsync(cancellationToken, ReConnectFunction);
         }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            // AB#10402: the host asked the adapter to stop before its start completed. That is a
+            // normal shutdown, not a failed initialization: no ERROR and no failed deployment
+            // result. The caller (HostedAdapterExecutionService) ends its start loop on it.
+            _logger.Info("Adapter start ended because the adapter is stopping");
+            throw;
+        }
         catch (Exception e)
         {
             _logger.Error(e, "Error during initialization of adapter execution service");
@@ -730,6 +738,10 @@ public class AdapterExecutionService : IAdapterHubCallbacks
     private async Task StartCommunicationAsync(CancellationToken stoppingToken,
         Func<bool, Task> onReconnectFunc)
     {
+        // AB#10402: a stop requested before communication started ends the start here, before
+        // the configuration is checked or the hub is contacted.
+        stoppingToken.ThrowIfCancellationRequested();
+
         _logger.Info("Starting adapter...");
         _logger.Info("Connecting to adapter hub at {CommunicationControllerServicesUri}",
             _adapterOptions.Value.CommunicationControllerServicesUri);

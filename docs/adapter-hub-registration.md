@@ -84,6 +84,23 @@ throws ends registered; all attempts failing marks not-registered and rethrows) 
 never-registered guard, and a connection state that cannot be read: it counts as an outage, the
 service keeps sampling and restarts only after the timeout).
 
+## A stop before the connection is up is a normal shutdown
+
+When the host is stopped before `AdapterExecutionService.StartAsync` has connected — the stop is
+requested before the start began, or lands while the SignalR client is still connecting —
+`StartAsync` ends with the `OperationCanceledException` of its token, logs it at **Info**
+(`Adapter start ended because the adapter is stopping`) and reports no failed deployment;
+`HostedAdapterExecutionService` ends its start loop on it. Before AB#10402 that cancellation was
+logged as `Error during initialization of adapter execution service` and sent to the controller as a
+failed deployment. A cancellation without a stop request (its token not cancelled) is still a failed
+initialization. A dedicated adapter without `Adapter:AdapterRtId` still logs `AdapterRtId is null` at
+Error when its execution service gets to start: that is a configuration error, not a shutdown.
+
+Tests: `Sdk.Common.Tests/Adapters/AdapterExecutionServiceTests` (stop before the start, stop while
+connecting, cancellation without a stop request) and `Sdk.Common.Tests/Adapters/AdapterBuilderExitCodeTests`
+(a configured adapter stopped right after the host started, and one stopped only after its execution
+service began to connect to an unreachable hub, both log no ERROR).
+
 ## Registered, connected — and still deaf
 
 A registration can succeed and still be lost on the controller: a tenant pre/post-update racing it
