@@ -685,6 +685,54 @@ public class AdapterExecutionServiceTests
     }
 
     [Fact]
+    public async Task StartAsync_WhenStopWasRequestedBeforeTheStart_EndsWithoutContactingTheHubOrReportingAFailure()
+    {
+        // AB#10402: a stop requested before communication started is a normal shutdown.
+        using var stopping = new CancellationTokenSource();
+        await stopping.CancelAsync();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => _service.StartAsync(stopping.Token));
+
+        A.CallTo(() => _hubClient.StartAsync(A<Func<bool, Task>>._, A<CancellationToken>._)).MustNotHaveHappened();
+        A.CallTo(() => _hubClient.SendDeploymentUpdateResultAsync(A<RtEntityId>._, A<DeploymentResult>._))
+            .MustNotHaveHappened();
+    }
+
+    [Fact]
+    public async Task StartAsync_WhenStoppedWhileConnectingToTheHub_EndsWithoutReportingAFailedDeployment()
+    {
+        // AB#10402: the stop lands while the hub connection is still being established. Before the fix
+        // the cancellation was logged as an initialization ERROR and reported as a failed deployment.
+        using var stopping = new CancellationTokenSource();
+        A.CallTo(() => _hubClient.StartAsync(A<Func<bool, Task>>._, A<CancellationToken>._))
+            .ReturnsLazily(async (Func<bool, Task> _, CancellationToken token) =>
+            {
+                await stopping.CancelAsync();
+                token.ThrowIfCancellationRequested();
+            });
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => _service.StartAsync(stopping.Token));
+
+        A.CallTo(() => _hubClient.SendDeploymentUpdateResultAsync(A<RtEntityId>._, A<DeploymentResult>._))
+            .MustNotHaveHappened();
+    }
+
+    [Fact]
+    public async Task StartAsync_WhenTheHubConnectionIsCanceledWithoutAStopRequest_StillReportsAFailedDeployment()
+    {
+        // The AB#10402 exemption covers only a requested stop: a cancellation the adapter did not ask
+        // for stays a failed initialization.
+        A.CallTo(() => _hubClient.StartAsync(A<Func<bool, Task>>._, A<CancellationToken>._))
+            .ThrowsAsync(new OperationCanceledException());
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => _service.StartAsync(CancellationToken.None));
+
+        A.CallTo(() => _hubClient.SendDeploymentUpdateResultAsync(A<RtEntityId>._,
+                A<DeploymentResult>.That.Matches(result => !result.IsSuccess)))
+            .MustHaveHappenedOnceExactly();
+    }
+
+    [Fact]
     public async Task StopAsync_WhenShutdownHangs_ProceedsAfterTimeoutAndStopsHubClient()
     {
         // Regression guard (AB#4876): an adapter ShutdownAsync stuck in an unbounded await froze

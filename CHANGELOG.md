@@ -73,6 +73,14 @@ collect under `Unreleased` until the next communication release train.
 
 ### Fixed
 
+- An adapter that is stopped before its hub connection is up no longer logs
+  `Error during initialization of adapter execution service` or reports a failed deployment
+  (AB#10402): `AdapterExecutionService.StartAsync` treats the cancellation of a requested stop as a
+  normal shutdown and logs it at Info. The flaky `AdapterBuilderExitCodeTests` healthy-stop test now
+  configures a real dedicated adapter (it lacked `AdapterRtId`, so the legitimate configuration error
+  appeared whenever the execution service ran before the stop), and a new test stops the adapter
+  deterministically while it connects. Details: `docs/adapter-hub-registration.md`.
+
 - An adapter whose host fails to build or start now ends its process with exit code 1 instead of 0
   (AB#9682), so Kubernetes shows a crash instead of a clean exit. `AdapterBuilder.Run` and
   `WebAdapterBuilder.RunAsync` log one ERROR line naming the exception type and message
