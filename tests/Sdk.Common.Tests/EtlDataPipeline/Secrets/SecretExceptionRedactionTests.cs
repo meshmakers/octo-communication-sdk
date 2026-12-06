@@ -71,6 +71,21 @@ public class SecretExceptionRedactionTests
     }
 
     [Fact]
+    public void RedactException_FailedOnPurpose_KeepsTypeAndNodePath_AndMasksMessageAndCode()
+    {
+        var registry = new PipelineSecretRegistry();
+        registry.Register(Secret);
+        var original = new PipelineFailedOnPurposeException("transformations[2]", $"login with '{Secret}' refused",
+            $"CODE_{Secret}");
+
+        var redacted = Assert.IsType<PipelineFailedOnPurposeException>(registry.RedactException(original));
+
+        Assert.Equal("transformations[2]", redacted.NodePath);
+        Assert.Equal("CODE_***", redacted.Code);
+        Assert.Equal("CODE_***: login with '***' refused", redacted.Message);
+    }
+
+    [Fact]
     public async Task Orchestrator_NodeErrorQuotingASecret_IsMaskedInTheThrownExceptionAndTheLog()
     {
         var logger = A.Fake<IPipelineLogger>();
@@ -98,6 +113,26 @@ public class SecretExceptionRedactionTests
         Assert.DoesNotContain(Secret, e.ToString());
         Assert.Contains("***", e.Message);
         AssertLoggedExceptionsDoNotContainTheSecret(logger);
+    }
+
+    [Fact]
+    public async Task Orchestrator_FailedOnPurposeQuotingASecret_IsMaskedInTheThrownExceptionAndTheWarning()
+    {
+        var logger = A.Fake<IPipelineLogger>();
+        var (orchestrator, pipeline) = Build(logger, new ThrowingNodeConfiguration { Kind = "failedOnPurpose" });
+
+        var failure = await Assert.ThrowsAsync<PipelineFailedOnPurposeException>(() =>
+            orchestrator.ExecutePipelineAsync(pipeline, MakeEtlContext()));
+
+        Assert.DoesNotContain(Secret, failure.ToString());
+        Assert.Equal("CODE_***: rejected '***'", failure.Message);
+        var warningArguments = Fake.GetCalls(logger)
+            .Where(call => call.Method.Name == nameof(IPipelineLogger.Warning))
+            .SelectMany(call => call.Arguments.OfType<object[]>().SelectMany(arguments => arguments))
+            .Select(argument => argument?.ToString() ?? string.Empty)
+            .ToList();
+        Assert.Contains("CODE_***: rejected '***'", warningArguments);
+        Assert.DoesNotContain(warningArguments, argument => argument.Contains(Secret));
     }
 
     [Fact]
@@ -170,6 +205,8 @@ public class SecretExceptionRedactionTests
             {
                 "pipeline" => DataPipelineException.TargetPipelineFailed($"rejected '{Secret}'"),
                 "harmless" => new InvalidOperationException("harmless failure"),
+                "failedOnPurpose" => new PipelineFailedOnPurposeException(nodeContext.NodePath.ToString(),
+                    $"rejected '{Secret}'", $"CODE_{Secret}"),
                 _ => new InvalidOperationException($"cannot convert '{Secret}' to Int32")
             };
         }

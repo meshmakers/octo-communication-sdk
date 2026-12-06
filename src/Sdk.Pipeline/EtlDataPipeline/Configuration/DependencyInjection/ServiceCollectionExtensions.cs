@@ -42,6 +42,7 @@ public static class ServiceCollectionExtensions
         pipelineBuilder.RegisterNodeConfiguration<IfNodeConfiguration>();
         pipelineBuilder.RegisterNodeConfiguration<SwitchNodeConfiguration>();
         pipelineBuilder.RegisterNodeConfiguration<GroupNodeConfiguration>();
+        pipelineBuilder.RegisterNodeConfiguration<FailNodeConfiguration>();
 
         // Register extract nodes
         pipelineBuilder.RegisterNodeConfiguration<GetPipelineConfigByWellKnownNameNodeConfiguration>();
@@ -137,6 +138,7 @@ public static class ServiceCollectionExtensions
         builder.RegisterNode<IfNode>();
         builder.RegisterNode<SwitchNode>();
         builder.RegisterNode<GroupNode>();
+        builder.RegisterNode<FailNode>();
 
         // Register extract nodes
         builder.RegisterNode<SetArrayOfPrimitiveValuesNode>();

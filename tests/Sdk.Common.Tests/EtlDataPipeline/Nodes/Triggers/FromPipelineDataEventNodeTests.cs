@@ -341,6 +341,49 @@ public class FromPipelineDataEventNodeTests(ServiceCollectionFixture fixture)
         Assert.Null(capturedOptions.CallerAccessToken);
     }
 
+    public static TheoryData<bool> FailedOnPurposeCases => new() { true, false };
+
+    [Theory]
+    [MemberData(nameof(FailedOnPurposeCases))]
+    public async Task EventReceived_LogsAnErrorOnlyForAFailureThatWasNotOnPurpose(bool failedOnPurpose)
+    {
+        var eventHubControl = A.Fake<IEventHubControl>();
+        Func<PipelineDataReceived, Task>? capturedHandler = null;
+        A.CallTo(() => eventHubControl.RegisterRoutedEventConsumer<PipelineDataReceived>(
+                A<string>._, A<Func<PipelineDataReceived, Task>>._))
+            .Invokes((string _, Func<PipelineDataReceived, Task> handler) => capturedHandler = handler)
+            .Returns(A.Fake<EndpointHandle>());
+
+        var pipelineLogger = A.Fake<IPipelineLogger>();
+        var dataContext = new DataContextImpl(JsonDocument.Parse("{}"));
+        var rootNodeContext =
+            NodeContext.CreateRootNodeContext(fixture.Services.BuildServiceProvider(), pipelineLogger, dataContext);
+        var nodeContext = rootNodeContext.RegisterChildNode("FromPipelineDataEvent", 0,
+            new FromPipelineDataEventNodeConfiguration(), dataContext);
+        var triggerContext = A.Fake<ITriggerContext>();
+        A.CallTo(() => triggerContext.NodeContext).Returns(nodeContext);
+        A.CallTo(() => triggerContext.TenantId).Returns("test-tenant");
+        A.CallTo(() => triggerContext.PipelineRtEntityId).Returns(
+            new RtEntityId(new RtCkId<CkTypeId>("System.Communication/Pipeline"), OctoObjectId.GenerateNewId()));
+        Exception pipelineFailure = failedOnPurpose
+            ? new PipelineFailedOnPurposeException("Fail@1[0]", "no gap requests sent", null)
+            : new InvalidOperationException("crash");
+        A.CallTo(() => triggerContext.ExecuteAsync(A<ExecutePipelineOptions>._, A<object?>._))
+            .Returns(Task.FromException<object?>(pipelineFailure));
+
+        await new FromPipelineDataEventNode(eventHubControl).StartAsync(triggerContext);
+        await capturedHandler!(new PipelineDataReceived
+        {
+            TenantId = "test-tenant",
+            Value = "{}",
+            TransactionStartedDateTime = DateTime.UtcNow
+        });
+
+        var expectedErrorCalls = failedOnPurpose ? 0 : 1;
+        A.CallTo(() => pipelineLogger.Error(A<string>._, A<string>._, A<Exception>._, A<string>._, A<object[]>._))
+            .MustHaveHappened(expectedErrorCalls, Times.Exactly);
+    }
+
     private ITriggerContext CreateTriggerContext(string tenantId = "test-tenant",
         OctoObjectId? dataFlowRtId = null, RtEntityId? pipelineRtEntityId = null)
     {
