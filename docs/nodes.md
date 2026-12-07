@@ -1,12 +1,12 @@
 ---
-description: Built-in node inventory and the behaviour of DateTime, ExecuteCSharp and Logger nodes.
+description: Built-in node inventory and the behaviour of DateTime, ExecuteCSharp, Logger and Fail nodes.
 applies_to: src/Sdk.Pipeline/EtlDataPipeline/Nodes/**, src/Sdk.Pipeline/EtlDataPipeline/DefaultPipelineLogger.cs
 ---
 
 # Node inventory (`src/Sdk.Pipeline/EtlDataPipeline/Nodes/`)
 
 - **Triggers**: `FromPipelineDataEvent@1`, `FromExecutePipelineCommand@1`, `FromPolling@1`
-- **Control**: `ForEach`, `For`, `Group`, `If`, `Switch`, `ObjectIterator`, `SelectByPath`
+- **Control**: `ForEach`, `For`, `Group`, `If`, `Switch`, `ObjectIterator`, `SelectByPath`, `Fail`
 - **Extracts**: `SetJson`, `SetPrimitiveValue`, `SetArrayOfPrimitiveValues`,
   `GetPipelineConfigByWellKnownName`
 - **Transforms**: `Concat`, `FormatString`, `Map`, `Project`, `Flatten`, `Join`, `Distinct`, `GroupBy` (not the editor container `Group`), `Sort`, `Take`, `Math`,
@@ -200,3 +200,53 @@ Tests: `LoggerNodeTests` (node behaviour, limits, redaction, braces, invalid con
 `LoggerNodeNLogOutputTests` (JSON log line through NLog, pre-change baseline), and
 `LoggerNodeConfigurationTests` (YAML/JSON, schema, FormatString@1 → Logger@1 pipeline run, default
 interface members, Studio debug log).
+
+## `Fail@1` ends a run as failed on purpose
+
+`FailNode` (`Nodes/Control/FailNode.cs`) throws `PipelineFailedOnPurposeException`, a
+`DataPipelineException`, so the existing Failed path of `AdapterTriggerContext.EndExecutePipelineAsync`
+reports it: status `Failed`, failure kind `Failed`, the exception message as error message, and the
+OutputData a `SetPipelineExecutionResult@1` stored before (read in the `finally` block).
+
+- **Configuration:** exactly one of `message` and `messagePath` (blank counts as not set), optional `code`
+  and `conditionPath`. Both or neither are rejected twice: by the schema at deploy time
+  (`[NodeRequiresExactlyOneOf]` injects a `oneOf` of `required` alternatives and `type: string`, `minLength: 1`
+  and `pattern: \S` on both properties, so a null or blank value is rejected too) and by the node at run time
+  (`PipelineExecutionException.ConfigurationPropertiesExactlyOneRequired`). `[NodeSchemaStrict]`
+  keeps `additionalProperties: false` for this node, as for `Sort@1` and `Take@1`; nodes without it stay lenient
+  (`RemoveAdditionalPropertiesConstraint`). The controller applies the schema only with
+  `EnablePipelineSchemaValidation` (default off). The node itself does not check for unknown properties: at run
+  time an unknown property fails when the adapter loads the pipeline definition, before any node runs.
+  `FailNodeSchemaTests` validates a definition against the schema of the node it names.
+- **Error message format, fixed:** `<code>: <message>` with a code, `<message>` without. `messagePath`
+  uses a string as it is and any other value as compact JSON; a missing or null value gives
+  `No message found at path '<messagePath>'` and still fails the run. A value from `messagePath` is
+  redacted as a tree before it is serialized (JSON escaping would hide a secret from text redaction);
+  message and code go through `SecretRegistry.Redact` before the exception is built. The exception's
+  constructor is internal, so only the SDK creates it. The orchestrator still passes it through
+  `RedactException` in its per-node catch and again before the warning line, as every other
+  `DataPipelineException`: `PipelineSecretRegistry` copies it as a `PipelineFailedOnPurposeException`
+  (node path kept, message and code masked), so its type survives redaction.
+- **Condition:** with `conditionPath` only boolean `true` fails; `false`, null and a missing value call
+  the next node with the data unchanged; any other value is an ordinary `PipelineExecutionException`
+  naming node path and condition path.
+- **Loops:** the exception passes every control node unchanged and ends the whole run. `ForEach@1`
+  with `continueOnError: true` does not collect it into the iteration errors or `errorsPath`.
+- **Logging:** `EtlDataOrchestrator` logs one warning `Pipeline ended as failed by node <path>: <message>`
+  and no error; the per-node catch logs nothing for it. Hosts and triggers log a failed run through
+  `PipelineRunFailureLogging` (`ILogger.LogPipelineRunFailure`, `INodeContext.PipelineRunFailure`): an
+  error with the exception for any failure, nothing for a Fail@1, whose warning the orchestrator wrote.
+  `FromPipelineDataEvent@1`, `FromExecutePipelineCommand@1` (detached completion) and `PollingService`
+  (`FromPolling@1`) use it here, the mesh adapter's trigger context and triggers there.
+- **Buffer:** the transformations of `BufferData@1` run as a scheduled run of `BufferScheduler` with no
+  execution record, behind the internal `BufferRetrievalNode`. That node passes a `Fail@1` on instead of
+  logging it as a chunk error: the chunk being sent stays unsent and is sent again by the next run, the
+  later chunks are still sent in the same run, and the first failure is passed on after the last chunk. A
+  `Fail@1` that repeats on the same chunk therefore holds back only that chunk, never the buffer. The
+  scheduler ends the run like a completed one: it runs again after the buffer time instead of on the next
+  one-second tick, and logs no error for it.
+
+Tests: `FailNodeTests` (node behaviour), `FailNodePipelineTests` (orchestrator, ForEach, log levels,
+execution record through `AdapterTriggerContext`), `FailNodeSchemaTests` (deploy-time validation as the
+controller does it), and the trigger tests `FromPipelineDataEventNodeTests`,
+`FromExecutePipelineCommandNodeTests`, `PollingServiceTests`, `BufferSchedulerTests` and `BufferRetrievalNodeTests`.

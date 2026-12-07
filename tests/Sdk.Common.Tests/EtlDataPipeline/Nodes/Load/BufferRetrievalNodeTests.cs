@@ -74,6 +74,88 @@ public class BufferRetrievalNodeTests : IDisposable
         Assert.Equal(1, dataContext.Get<int>("$[0].c"));
     }
 
+    [Fact]
+    public async Task ProcessObjectAsync_FailOnPurposeDownstream_EndsTheRunAndKeepsTheChunkUnsent()
+    {
+        var (dataContext, nodeContext) = PrepareDataContext();
+        var dataBuffer = InsertTestData(nodeContext);
+        var failingNext = A.Fake<NodeDelegate>();
+        A.CallTo(() => failingNext(A<IDataContext>._, A<INodeContext>._))
+            .ThrowsAsync(new PipelineFailedOnPurposeException("transformations[0]", "no gap requests sent", null));
+        var retrievalNode = new BufferRetrievalNode(failingNext, dataBuffer);
+
+        var failure = await Assert.ThrowsAsync<PipelineFailedOnPurposeException>(() =>
+            retrievalNode.ProcessObjectAsync(dataContext, nodeContext));
+
+        Assert.Equal("no gap requests sent", failure.Message);
+        var unsentChunks = dataBuffer.GetClosedChunks().ToList();
+        try
+        {
+            Assert.Single(unsentChunks);
+        }
+        finally
+        {
+            unsentChunks.ForEach(unsentChunk => unsentChunk.Dispose());
+        }
+    }
+
+    [Fact]
+    public async Task ProcessObjectAsync_FailOnPurposeRepeatsOnTheSameChunk_LaterChunksAreStillDelivered()
+    {
+        var (dataContext, nodeContext) = PrepareDataContext();
+        var dataBuffer = nodeContext.ServiceProvider
+            .GetRequiredService<IEdgeDataBuffer<Dictionary<string, BsonValue>>>();
+        AddClosedChunk(dataBuffer, chunkMarker: 1);
+        AddClosedChunk(dataBuffer, chunkMarker: 2);
+        var deliveredMarkers = new List<int>();
+        int? rejectedMarker = null;
+        NodeDelegate failOnTheChunkSeenFirst = (context, _) =>
+        {
+            var chunkMarker = context.Get<int>("$[0].marker");
+            rejectedMarker ??= chunkMarker;
+            if (chunkMarker == rejectedMarker)
+            {
+                throw new PipelineFailedOnPurposeException("transformations[0]", "chunk is rejected", null);
+            }
+
+            deliveredMarkers.Add(chunkMarker);
+            return Task.CompletedTask;
+        };
+        var retrievalNode = new BufferRetrievalNode(failOnTheChunkSeenFirst, dataBuffer);
+
+        var firstRunFailure = await Assert.ThrowsAsync<PipelineFailedOnPurposeException>(() =>
+            retrievalNode.ProcessObjectAsync(dataContext, nodeContext));
+        var secondRunFailure = await Assert.ThrowsAsync<PipelineFailedOnPurposeException>(() =>
+            retrievalNode.ProcessObjectAsync(dataContext, nodeContext));
+
+        Assert.Equal("chunk is rejected", firstRunFailure.Message);
+        Assert.Equal("chunk is rejected", secondRunFailure.Message);
+        Assert.NotNull(rejectedMarker);
+        var otherMarker = rejectedMarker == 1 ? 2 : 1;
+        Assert.Equal([otherMarker], deliveredMarkers);
+        var unsentChunks = dataBuffer.GetClosedChunks().ToList();
+        try
+        {
+            var unsentChunk = Assert.Single(unsentChunks);
+            var unsentMarker = unsentChunk.GetDataPoints().Single().Data["marker"].AsInt32;
+            Assert.Equal(rejectedMarker, unsentMarker);
+        }
+        finally
+        {
+            unsentChunks.ForEach(chunk => chunk.Dispose());
+        }
+    }
+
+    private static void AddClosedChunk(IEdgeDataBuffer<Dictionary<string, BsonValue>> dataBuffer, int chunkMarker)
+    {
+        var chunk = dataBuffer.GetOrCreateOpenChunk();
+        chunk.AddDataPoint(DataPoint<Dictionary<string, BsonValue>>.CreateNew(new Dictionary<string, BsonValue>
+        {
+            ["marker"] = chunkMarker
+        }));
+        dataBuffer.TryCloseCurrentChunk(true);
+    }
+
     // Regression guard for a close/retrieve race: AddDataPoint used to persist chunk
     // metadata via a fire-and-forget Task.Run, which could land after TryCloseCurrentChunk
     // and revert the chunk's persisted State from Closed back to Open — making the chunk

@@ -137,7 +137,7 @@ public class FromExecutePipelineCommandNode(IEventHubControl eventHubControl)
         }
         catch (Exception ex)
         {
-            context.NodeContext.Error(ex,
+            context.NodeContext.PipelineRunFailure(ex,
                 "[{TenantId}] Pipeline execution '{PipelineExecutionId}' failed after detached completion",
                 tenantId, pipelineExecutionId);
         }

@@ -356,4 +356,31 @@ public class PipelineExecutionException : Exception
         return new PipelineExecutionException(
             $"[{nodePath}]: Configuration properties '{firstPropertyName}' ('{firstPath}') and '{secondPropertyName}' ('{secondPath}') must not address overlapping paths");
     }
+
+    /// <summary>
+    /// Exactly one of two configuration properties must be set, but both or neither are.
+    /// </summary>
+    /// <param name="nodePath">Node path</param>
+    /// <param name="firstPropertyName">Name of the first configuration property</param>
+    /// <param name="secondPropertyName">Name of the second configuration property</param>
+    /// <returns>Exception</returns>
+    public static Exception ConfigurationPropertiesExactlyOneRequired(NodePath nodePath, string firstPropertyName,
+        string secondPropertyName)
+    {
+        return new PipelineExecutionException(
+            $"[{nodePath}]: Exactly one of the configuration properties '{firstPropertyName}' and '{secondPropertyName}' must be set");
+    }
+
+    /// <summary>
+    /// The value at a condition path is neither a boolean, null nor missing.
+    /// </summary>
+    /// <param name="nodePath">Node path</param>
+    /// <param name="conditionPath">The condition path</param>
+    /// <param name="valueKind">The kind of the value found</param>
+    /// <returns>Exception</returns>
+    public static Exception ConditionNotBoolean(NodePath nodePath, string conditionPath, string valueKind)
+    {
+        return new PipelineExecutionException(
+            $"[{nodePath}]: Value at condition path '{conditionPath}' must be a boolean, but is {valueKind}");
+    }
 }

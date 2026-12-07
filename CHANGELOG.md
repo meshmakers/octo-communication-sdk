@@ -32,6 +32,32 @@ collect under `Unreleased` until the next communication release train.
   their own type; before, they were checked only against the empty base record and any node passed there.
   Details: `docs/pipeline-and-adapter-framework.md`.
 
+- New control node `Fail@1` (AB#9941): ends the whole pipeline execution as failed on purpose. Exactly one of
+  `message` and `messagePath` (a string is used as it is, any other value as JSON; a missing value gives
+  `No message found at path '<path>'`), optional `code` and `conditionPath`. The execution's error message is
+  `<code>: <message>` with a code and `<message>` without; the failure kind stays `Failed` and OutputData set before
+  by `SetPipelineExecutionResult@1` is still reported. With `conditionPath` it fails only when the value is boolean
+  `true`; `false`, null or a missing value continue to the next node, any other value is an ordinary error naming
+  node path and condition path. Inside `ForEach@1` it ends the whole run, also with `continueOnError: true` (never
+  collected into `errorsPath`). Values registered as secret are masked in message and code, also inside an object or
+  array read from `messagePath`. It throws the new
+  `PipelineFailedOnPurposeException` (public type, internal constructor: only the SDK creates it, always with a
+  redacted message); the orchestrator redacts it again like every pipeline exception (the copy keeps the type and the
+  node path) and logs it as one warning line with node path and message (no stack trace, no error). The new public
+  `PipelineRunFailureLogging` (`ILogger.LogPipelineRunFailure`, `INodeContext.PipelineRunFailure`, `IsFailedOnPurpose`)
+  is the one rule for hosts and triggers: an error with the exception for any failed run, nothing for a Fail@1;
+  `FromPipelineDataEvent@1`, `FromExecutePipelineCommand@1` and `FromPolling@1` use it.
+  The schema rejects a `Fail@1` with neither or both of `message`/`messagePath`, with a null or blank message source
+  and with an unknown property, through the new configuration attribute `[NodeRequiresExactlyOneOf]` (a `oneOf` of
+  `required`, plus `type: string`, `minLength: 1` and `pattern: \S`) and `[NodeSchemaStrict]`
+  (`additionalProperties: false`, as for `Sort@1` and `Take@1`); nodes without it stay lenient. The schema rejects a deployment only where the
+  controller validates pipelines (`EnablePipelineSchemaValidation`, default off); at run time the node rejects both or
+  neither message source (a blank value counts as not set), and an unknown property fails when the pipeline
+  definition is loaded. Inside `BufferData@1` a `Fail@1` ends the buffer's scheduled run like a completed one: it
+  runs again after the buffer time, not every second, and is logged once as a warning, not as an error; the chunk being
+  sent stays unsent and goes out with the next run, the later chunks are still sent in the same run, so a `Fail@1`
+  that repeats on one chunk never stalls the buffer. A secret used as a property name in the `messagePath` value is
+  masked as well, unless the secret contains a quote, a backslash or a control character (JSON still escapes those).
 - `AdapterOptions.AssetRepositoryServicesUri` (AB#9563, env `OCTO_ADAPTER__ASSETREPOSITORYSERVICESURI`): optional base
   URI of the asset repository, no default. The mesh adapter's `DeployPipeline@1` deploys through the CK method
   `Pipeline.Deploy-1` when it is set and keeps the REST call while it is empty. Unset stays a supported state.

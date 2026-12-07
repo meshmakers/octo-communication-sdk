@@ -81,6 +81,31 @@ public class FromExecutePipelineCommandNodeTests
         neverCompletes.SetResult(null);
     }
 
+    public static TheoryData<bool> FailedOnPurposeCases => new() { true, false };
+
+    [Theory]
+    [MemberData(nameof(FailedOnPurposeCases))]
+    public async Task DetachedCompletion_LogsAnErrorOnlyForAFailureThatWasNotOnPurpose(bool failedOnPurpose)
+    {
+        var executionId = Guid.NewGuid();
+        var nodeContext = A.Fake<INodeContext>();
+        A.CallTo(() => _context.NodeContext).Returns(nodeContext);
+        Exception pipelineFailure = failedOnPurpose
+            ? new PipelineFailedOnPurposeException("Fail@1[0]", "no gap requests sent", null)
+            : new InvalidOperationException("crash");
+        A.CallTo(() => _context.StartExecutePipelineAsync(A<ExecutePipelineOptions>._, A<object?>._))
+            .Returns(Task.FromResult(executionId));
+        A.CallTo(() => _context.EndExecutePipelineAsync(executionId))
+            .Returns(Task.FromException<object?>(pipelineFailure));
+
+        await _sut.StartAsync(_context);
+        await _capturedHandler!(new ExecutePipelineRequest(TenantId, null), _ => Task.CompletedTask);
+
+        var expectedErrorCalls = failedOnPurpose ? 0 : 1;
+        A.CallTo(() => nodeContext.Error(A<Exception>._, A<string>._, A<object[]>._))
+            .MustHaveHappened(expectedErrorCalls, Times.Exactly);
+    }
+
     [Fact]
     public async Task Handler_WhenStartFails_RespondsWithFailureAndRethrows()
     {

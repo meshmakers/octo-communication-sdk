@@ -53,7 +53,7 @@ public record ForEachNodeConfiguration : SourceTargetPathNodeConfiguration, IChi
     /// On, iteration errors are logged and collected, the remaining iterations and the
     /// downstream nodes still run, and the node afterwards fails the execution with an
     /// aggregated error — a single poisoned element cannot starve the remaining ones,
-    /// while the run still reports every failure. Cancellation always aborts the loop.
+    /// while the run still reports every failure. Cancellation and Fail@1 always abort the loop.
     /// </summary>
     [PropertyGroup("Execution", 11)]
     public bool ContinueOnError { get; set; }
@@ -325,9 +325,10 @@ public class ForEachNode(NodeDelegate next) : ChildNodeBase
         {
             await RunIterationCoreAsync().ConfigureAwait(false);
         }
-        catch (Exception e) when (iterationErrors is not null && e is not OperationCanceledException)
+        catch (Exception e) when (iterationErrors is not null && e is not OperationCanceledException
+                                      && e is not PipelineFailedOnPurposeException)
         {
-            // Cancellation still aborts the loop; any other iteration failure is isolated
+            // Cancellation and Fail@1 still abort the loop; any other iteration failure is isolated
             // so one poisoned element cannot starve the remaining ones.
             iterationErrors.Enqueue((index, e));
             try

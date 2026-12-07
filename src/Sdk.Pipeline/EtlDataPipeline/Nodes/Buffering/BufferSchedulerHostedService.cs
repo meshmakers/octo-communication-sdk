@@ -10,8 +10,9 @@ internal interface IBufferScheduler
     Task StartAsync(CancellationToken cancellationToken);
 }
 
-internal class BufferScheduler(ILogger<BufferScheduler> logger) : IBufferScheduler
+internal class BufferScheduler(ILogger<BufferScheduler> logger, TimeProvider? timeProvider = null) : IBufferScheduler
 {
+    private readonly TimeProvider _timeProvider = timeProvider ?? TimeProvider.System;
     private readonly Queue<ExecutionItem> _tasks = [];
     private bool _shouldStop;
 
@@ -47,13 +48,17 @@ internal class BufferScheduler(ILogger<BufferScheduler> logger) : IBufferSchedul
         _shouldStop = false;
         while (!_shouldStop && !token.IsCancellationRequested)
         {
-            // we only want to run the oldest task and remove it if it's not the last one.
-            if (_tasks.TryPeek(out var task) && DateTimeOffset.UtcNow - task!.LastExecution >= task.Delay)
-            {
-                HandleRetrieveFromBuffer(task);
-            }
-
+            RunDueTask();
             Thread.Sleep(1_000);
+        }
+    }
+
+    internal void RunDueTask()
+    {
+        // we only want to run the oldest task and remove it if it's not the last one.
+        if (_tasks.TryPeek(out var task) && _timeProvider.GetUtcNow() - task!.LastExecution >= task.Delay)
+        {
+            HandleRetrieveFromBuffer(task);
         }
     }
 
@@ -63,17 +68,26 @@ internal class BufferScheduler(ILogger<BufferScheduler> logger) : IBufferSchedul
         {
             logger.LogInformation("Running buffer retrieval task.");
             task.Action().ConfigureAwait(false).GetAwaiter().GetResult();
-            task.LastExecution = DateTimeOffset.UtcNow;
-
-            if (_tasks.Count > 1)
-            {
-                logger.LogInformation("Ran task the last time. Removing it.");
-                _ = _tasks.Dequeue();
-            }
+            CompleteRun(task);
+        }
+        catch (PipelineFailedOnPurposeException)
+        {
+            CompleteRun(task);
         }
         catch (Exception ex)
         {
             logger.LogError(ex, "Failed to run task.");
+        }
+    }
+
+    private void CompleteRun(ExecutionItem task)
+    {
+        task.LastExecution = _timeProvider.GetUtcNow();
+
+        if (_tasks.Count > 1)
+        {
+            logger.LogInformation("Ran task the last time. Removing it.");
+            _ = _tasks.Dequeue();
         }
     }
 
