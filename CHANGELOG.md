@@ -11,6 +11,13 @@ collect under `Unreleased` until the next communication release train.
   the trigger that verified the token, so the mesh adapter names the caller in the engine's write-guard log lines by
   its client, never by the subject. Not a constructor parameter: the record's constructor stays binary compatible.
 
+- `Math@1` gains the optional `roundingMode` for `operation: Round` (AB#10644, Feature AB#5953): `ToEven` (default)
+  keeps today's banker's rounding on double bit for bit; `HalfUp` rounds commercially on decimal, a midpoint away from
+  zero (0.005 -> 0.01, 1.005 -> 1.01, 2.665 -> 2.67, -1.005 -> -1.01, where `ToEven` gives 0.00, 1.00, 2.66, -1.00).
+  Under `HalfUp` a `decimalPlaces` outside 0..28 fails the node naming `decimalPlaces`, and a value outside the decimal
+  range (NaN, Infinity, |x| > 7.9e28) is skipped with a warning naming `itemPath` and `path`. Other operations ignore
+  the option. Details: the Math@1 page of the documentation.
+
 - New transformation node `Take@1` (AB#9943, Feature AB#5953): keeps `count` items of the array at `path` after
   skipping `skip` items, in input order, and writes them to `targetPath`. `countPath` and `skipPath` read the numbers
   from the data context and take precedence; their value must be a non-negative integer, else the node fails naming

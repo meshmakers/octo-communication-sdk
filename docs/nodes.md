@@ -68,6 +68,24 @@ precedence over `count` and `skip` (as `For@1`'s `countPath`).
 
 Tests: `TakeNodeTests` (node behaviour), `TakeNodeConfigurationTests` (YAML, pipeline schema).
 
+## `Math@1` rounding mode
+
+`operation: Round` rounds the number at `itemPath` to `decimalPlaces`; `roundingMode` decides the midpoint rule
+(AB#10644). Every other operation ignores `roundingMode` (and `decimalPlaces`).
+
+- **`ToEven`** (default, the behaviour before the option existed): `Math.Round(double, decimalPlaces)`. It scales by
+  10^decimalPlaces in binary first, so the result follows the binary value: 0.005 -> 0.00, 0.125 -> 0.12,
+  1.005 -> 1.00, 2.665 -> 2.66, but 2.675 -> 2.68 (2.675 x 100 is exactly 267.5 as a double). Regression tests pin
+  these values; do not change this path.
+- **`HalfUp`**: the double is converted to `decimal` (15 significant digits, so 1.005 becomes 1.005m) and rounded with
+  `MidpointRounding.AwayFromZero`: 0.005 -> 0.01, 1.005 -> 1.01, -1.005 -> -1.01. The result is written back as a
+  double JSON number, like every other operation.
+- **Limits under `HalfUp`**: `decimalPlaces` outside 0..28 fails the node before any item with
+  `PipelineExecutionException.ConfigurationPropertyOutOfRange` naming the node path and `decimalPlaces`; a value
+  outside the decimal range (NaN, Infinity, |x| > 7.9e28) is skipped with a warning naming `itemPath` and `path`.
+
+Tests: `MathNodeTests` (section `roundingMode`).
+
 ## `DateTime@1` time zone operations
 
 Operation ordinals are persisted in deployed pipelines and the generated schema maps names onto them,

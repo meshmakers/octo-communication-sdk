@@ -798,4 +798,215 @@ public class MathNodeTests(NodeFixture fixture) : IClassFixture<NodeFixture>
         A.CallTo(() => fn.Invoke(dataContext, nodeContext)).MustHaveHappenedOnceExactly();
         Assert.Equal(3.14159, dataContext.Get<double>("$.values[0].rounded"));
     }
+
+    // ---- roundingMode (AB#10644) ----
+
+    private (IDataContext, INodeContext, IPipelineLogger) PrepareRoundingModeTest(
+        MathNodeConfiguration mathNodeConfiguration, params object[] amounts)
+    {
+        var logger = A.Fake<IPipelineLogger>();
+        var seed = new { values = amounts.Select(a => new { amount = a }).ToArray() };
+        var json = JsonSerializer.Serialize(seed, SystemTextJsonOptions.Default);
+        var dataContext = new DataContextImpl(JsonDocument.Parse(json));
+        var rootNodeContext = NodeContext.CreateRootNodeContext(fixture.Services.BuildServiceProvider(), logger, dataContext);
+        var nodeContext = rootNodeContext.RegisterChildNode("Math", 0, mathNodeConfiguration, dataContext);
+        return (dataContext, nodeContext, logger);
+    }
+
+    private static MathNodeConfiguration RoundConfiguration(MathRoundingModeDto? roundingMode, int decimalPlaces = 2)
+    {
+        var configuration = new MathNodeConfiguration
+        {
+            Path = "$.values[*]",
+            ItemPath = "$.amount",
+            ItemTargetPath = "$.rounded",
+            Operation = MathOperationDto.Round,
+            DecimalPlaces = decimalPlaces
+        };
+        return roundingMode is null ? configuration : configuration with { RoundingMode = roundingMode.Value };
+    }
+
+    [Theory]
+    [InlineData(0.005, 0.01)]
+    [InlineData(2.675, 2.68)]
+    [InlineData(-2.675, -2.68)]
+    [InlineData(1.005, 1.01)]
+    [InlineData(2.665, 2.67)]
+    [InlineData(-0.005, -0.01)]
+    [InlineData(2.674, 2.67)]
+    [InlineData(0.125, 0.13)]
+    [InlineData(-1.005, -1.01)]
+    [InlineData(10.0, 10.0)]
+    public async Task ProcessObjectAsync_Round_HalfUp_RoundsMidpointAwayFromZero(double amount, double expected)
+    {
+        var (dataContext, nodeContext, _) = PrepareRoundingModeTest(RoundConfiguration(MathRoundingModeDto.HalfUp), amount);
+        var fn = A.Fake<NodeDelegate>();
+
+        await new MathNode(fn).ProcessObjectAsync(dataContext, nodeContext);
+
+        A.CallTo(() => fn.Invoke(dataContext, nodeContext)).MustHaveHappenedOnceExactly();
+        Assert.Equal(expected, dataContext.Get<double>("$.values[0].rounded"));
+    }
+
+    [Theory]
+    [InlineData("0.005", 0.01)]
+    [InlineData("2.675", 2.68)]
+    [InlineData("-2.675", -2.68)]
+    [InlineData("1.005", 1.01)]
+    [InlineData("2.665", 2.67)]
+    public async Task ProcessObjectAsync_Round_HalfUp_NumericString_RoundsMidpointAwayFromZero(string amount, double expected)
+    {
+        var (dataContext, nodeContext, _) = PrepareRoundingModeTest(RoundConfiguration(MathRoundingModeDto.HalfUp), amount);
+        var fn = A.Fake<NodeDelegate>();
+
+        await new MathNode(fn).ProcessObjectAsync(dataContext, nodeContext);
+
+        Assert.Equal(expected, dataContext.Get<double>("$.values[0].rounded"));
+    }
+
+    [Fact]
+    public async Task ProcessObjectAsync_Round_HalfUp_WritesJsonNumber()
+    {
+        var (dataContext, nodeContext, _) = PrepareRoundingModeTest(RoundConfiguration(MathRoundingModeDto.HalfUp), 2.675);
+
+        await new MathNode(A.Fake<NodeDelegate>()).ProcessObjectAsync(dataContext, nodeContext);
+
+        var rounded = dataContext.Get<System.Text.Json.Nodes.JsonNode>("$.values[0].rounded");
+        Assert.Equal(JsonValueKind.Number, rounded!.GetValueKind());
+        Assert.Equal("2.68", rounded.ToJsonString());
+    }
+
+    // Regression pins: without roundingMode, and with ToEven, Round keeps banker's rounding on double, i.e.
+    // Math.Round(double, int). That scales by 10^decimalPlaces in binary first, so 2.675 (2.67499... in binary)
+    // becomes 267.5 and rounds to 2.68, while 0.005, 1.005 and 2.665 end on the even or lower cent.
+    [Theory]
+    [InlineData(null, 0.005, 0.0)]
+    [InlineData(null, 2.675, 2.68)]
+    [InlineData(null, -2.675, -2.68)]
+    [InlineData(null, 1.005, 1.0)]
+    [InlineData(null, 2.665, 2.66)]
+    [InlineData(null, 0.125, 0.12)]
+    [InlineData(null, -1.005, -1.0)]
+    [InlineData(MathRoundingModeDto.ToEven, 0.005, 0.0)]
+    [InlineData(MathRoundingModeDto.ToEven, 2.675, 2.68)]
+    [InlineData(MathRoundingModeDto.ToEven, -2.675, -2.68)]
+    [InlineData(MathRoundingModeDto.ToEven, 1.005, 1.0)]
+    [InlineData(MathRoundingModeDto.ToEven, 2.665, 2.66)]
+    [InlineData(MathRoundingModeDto.ToEven, 0.125, 0.12)]
+    public async Task ProcessObjectAsync_Round_ToEvenOrDefault_KeepsBankersRoundingOnDouble(
+        MathRoundingModeDto? roundingMode, double amount, double expected)
+    {
+        var (dataContext, nodeContext, _) = PrepareRoundingModeTest(RoundConfiguration(roundingMode), amount);
+
+        await new MathNode(A.Fake<NodeDelegate>()).ProcessObjectAsync(dataContext, nodeContext);
+
+        Assert.Equal(expected, dataContext.Get<double>("$.values[0].rounded"));
+        // bit for bit the value Math.Round(double, int) gives
+        Assert.Equal(Math.Round(amount, 2), dataContext.Get<double>("$.values[0].rounded"));
+    }
+
+    [Fact]
+    public void MathNodeConfiguration_RoundingMode_DefaultsToToEven()
+    {
+        Assert.Equal(MathRoundingModeDto.ToEven, RoundConfiguration(null).RoundingMode);
+    }
+
+    [Theory]
+    [InlineData(1e30)]
+    [InlineData(-1e30)]
+    [InlineData(double.MaxValue)]
+    public async Task ProcessObjectAsync_Round_HalfUp_ValueOutsideDecimalRange_WarnsNamingPathAndSkips(double amount)
+    {
+        var (dataContext, nodeContext, logger) =
+            PrepareRoundingModeTest(RoundConfiguration(MathRoundingModeDto.HalfUp), amount, 2.675);
+        var fn = A.Fake<NodeDelegate>();
+
+        await new MathNode(fn).ProcessObjectAsync(dataContext, nodeContext);
+
+        A.CallTo(() => fn.Invoke(dataContext, nodeContext)).MustHaveHappenedOnceExactly();
+        Assert.False(dataContext.Exists("$.values[0].rounded"));
+        Assert.Equal(2.68, dataContext.Get<double>("$.values[1].rounded"));
+        A.CallTo(() => logger.Warning(A<string>._, A<string>._,
+                A<string>.That.Contains("outside the decimal range"),
+                A<object[]>.That.Matches(args => args.Contains("$.amount") && args.Contains("$.values[*]"))))
+            .MustHaveHappenedOnceExactly();
+    }
+
+    [Theory]
+    [InlineData("NaN")]
+    [InlineData("Infinity")]
+    [InlineData("-Infinity")]
+    public async Task ProcessObjectAsync_Round_HalfUp_NonFiniteValue_WarnsNamingPathAndSkips(string amount)
+    {
+        var (dataContext, nodeContext, logger) =
+            PrepareRoundingModeTest(RoundConfiguration(MathRoundingModeDto.HalfUp), amount, 0.005);
+        var fn = A.Fake<NodeDelegate>();
+
+        await new MathNode(fn).ProcessObjectAsync(dataContext, nodeContext);
+
+        A.CallTo(() => fn.Invoke(dataContext, nodeContext)).MustHaveHappenedOnceExactly();
+        Assert.False(dataContext.Exists("$.values[0].rounded"));
+        Assert.Equal(0.01, dataContext.Get<double>("$.values[1].rounded"));
+        A.CallTo(() => logger.Warning(A<string>._, A<string>._,
+                A<string>.That.Contains("outside the decimal range"),
+                A<object[]>.That.Matches(args => args.Contains("$.amount") && args.Contains("$.values[*]"))))
+            .MustHaveHappenedOnceExactly();
+    }
+
+    [Theory]
+    [InlineData(29)]
+    [InlineData(-1)]
+    public async Task ProcessObjectAsync_Round_HalfUp_DecimalPlacesOutOfRange_FailsWithClearError(int decimalPlaces)
+    {
+        var (dataContext, nodeContext, _) =
+            PrepareRoundingModeTest(RoundConfiguration(MathRoundingModeDto.HalfUp, decimalPlaces), 2.675);
+        var fn = A.Fake<NodeDelegate>();
+
+        var exception = await Assert.ThrowsAsync<PipelineExecutionException>(
+            () => new MathNode(fn).ProcessObjectAsync(dataContext, nodeContext));
+
+        Assert.Contains("'decimalPlaces'", exception.Message);
+        Assert.Contains(decimalPlaces.ToString(System.Globalization.CultureInfo.InvariantCulture), exception.Message);
+        Assert.Contains("0..28", exception.Message);
+        Assert.Contains(nodeContext.NodePath.ToString(), exception.Message);
+        Assert.False(dataContext.Exists("$.values[0].rounded"));
+        A.CallTo(() => fn.Invoke(A<IDataContext>._, A<INodeContext>._)).MustNotHaveHappened();
+    }
+
+    [Fact]
+    public async Task ProcessObjectAsync_Round_HalfUp_MaxDecimalPlaces_OK()
+    {
+        var (dataContext, nodeContext, _) =
+            PrepareRoundingModeTest(RoundConfiguration(MathRoundingModeDto.HalfUp, 28), 2.675);
+
+        await new MathNode(A.Fake<NodeDelegate>()).ProcessObjectAsync(dataContext, nodeContext);
+
+        Assert.Equal(2.675, dataContext.Get<double>("$.values[0].rounded"));
+    }
+
+    [Theory]
+    [InlineData(MathOperationDto.Add, 2.675 + 1.0)]
+    [InlineData(MathOperationDto.Subtract, 2.675 - 1.0)]
+    [InlineData(MathOperationDto.Multiply, 2.675 * 1.0)]
+    [InlineData(MathOperationDto.Divide, 2.675 / 1.0)]
+    [InlineData(MathOperationDto.Modulo, 2.675 % 1.0)]
+    public async Task ProcessObjectAsync_RoundingModeOnOtherOperation_HasNoEffect(MathOperationDto operation, double expected)
+    {
+        MathNodeConfiguration configuration = new()
+        {
+            Path = "$.values[*]",
+            ItemPath = "$.amount",
+            ItemTargetPath = "$.rounded",
+            Operation = operation,
+            Value = 1.0,
+            // decimalPlaces outside 0..28 must not fail either: both options belong to Round only
+            DecimalPlaces = 99,
+            RoundingMode = MathRoundingModeDto.HalfUp
+        };
+        var (dataContext, nodeContext, _) = PrepareRoundingModeTest(configuration, 2.675);
+
+        await new MathNode(A.Fake<NodeDelegate>()).ProcessObjectAsync(dataContext, nodeContext);
+
+        Assert.Equal(expected, dataContext.Get<double>("$.values[0].rounded"));
+    }
 }
