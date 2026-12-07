@@ -33,12 +33,14 @@ public enum MathRoundingModeDto
 {
     /// <summary>
     /// Banker's rounding on <see cref="double"/> (<see cref="MidpointRounding.ToEven"/>), the default and the
-    /// behaviour before this option existed: 0.005 becomes 0.00 and 2.675 becomes 2.67 (2.675 is 2.67499... in binary).
+    /// behaviour before this option existed. It follows the binary value after scaling: 0.005 becomes 0.00,
+    /// 1.005 becomes 1.00 and 2.665 becomes 2.66, while 2.675 becomes 2.68.
     /// </summary>
     ToEven = 0,
     /// <summary>
     /// Commercial rounding: the value is converted to <see cref="decimal"/> and a midpoint is rounded away from zero
-    /// (<see cref="MidpointRounding.AwayFromZero"/>): 0.005 becomes 0.01, 2.675 becomes 2.68 and -2.675 becomes -2.68.
+    /// (<see cref="MidpointRounding.AwayFromZero"/>): 0.005 becomes 0.01, 1.005 becomes 1.01 and -1.005 becomes -1.01.
+    /// The conversion keeps 15 significant digits, so values with more digits (from about 1e15) lose their last ones.
     /// </summary>
     HalfUp = 1,
 }

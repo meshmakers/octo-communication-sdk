@@ -83,8 +83,10 @@ Tests: `TakeNodeTests` (node behaviour), `TakeNodeConfigurationTests` (YAML, pip
 - **Limits under `HalfUp`**: `decimalPlaces` outside 0..28 fails the node before any item with
   `PipelineExecutionException.ConfigurationPropertyOutOfRange` naming the node path and `decimalPlaces`; a value
   outside the decimal range (NaN, Infinity, |x| > 7.9e28) is skipped with a warning naming `itemPath` and `path`.
+  The conversion keeps 15 significant digits: a value with more digits (from about 1e15, e.g. 1234567890123456)
+  silently loses its last digits under `HalfUp`, where `ToEven` keeps them. Money amounts stay far below that.
 
-Tests: `MathNodeTests` (section `roundingMode`).
+Tests: `MathNodeTests` (section `roundingMode`), `MathNodeConfigurationTests` (YAML, schema).
 
 ## `DateTime@1` time zone operations
 
