@@ -7,6 +7,10 @@ collect under `Unreleased` until the next communication release train.
 
 ### Added
 
+- **AB#10592** — `VerifiedPrincipal.ClientId` (init-only, `string?`): the `client_id` of a verified bearer caller, set by
+  the trigger that verified the token, so the mesh adapter names the caller in the engine's write-guard log lines by
+  its client, never by the subject. Not a constructor parameter: the record's constructor stays binary compatible.
+
 - New transformation node `Take@1` (AB#9943, Feature AB#5953): keeps `count` items of the array at `path` after
   skipping `skip` items, in input order, and writes them to `targetPath`. `countPath` and `skipPath` read the numbers
   from the data context and take precedence; their value must be a non-negative integer, else the node fails naming
