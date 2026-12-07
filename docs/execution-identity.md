@@ -15,7 +15,10 @@ in `octo-mesh-adapter`). What lives **here** is the carrier and the triggers tha
   pre-existing constructor call keeps compiling): the user's preferred outbound channel for
   system-initiated messages, canonical uppercase `"TEAMS"` | `"SIGNAL"` (extensible), filled by the
   mesh adapter's verified-caller directory from the identity record and propagated verbatim — null
-  for callers resolved from bearer claims (no such claim exists).
+  for callers resolved from bearer claims (no such claim exists). Carries `ClientId` (init-only member, not a
+  constructor parameter): the `client_id` of a verified bearer token, set by the bearer trigger with the engine's
+  `RtLoggableCaller.ClientIdFrom`, null for directory callers. It only names the caller in the engine's write-guard
+  log lines (never the `sub`), grants nothing and is deliberately **not** projected into the data root (`$.principal`).
 - **`ExecutePipelineOptions.CallerAccessToken`** — the caller's **raw** bearer token, for
   nodes that must act as the caller against another service (the delegation / on-behalf-of grant needs
   it as `subject_token`). 🔴 It must never reach the data root, never `VerifiedPrincipal`, and never
