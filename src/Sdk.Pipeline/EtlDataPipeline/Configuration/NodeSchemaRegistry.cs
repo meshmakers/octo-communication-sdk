@@ -24,6 +24,8 @@ internal class NodeSchemaRegistry : INodeSchemaRegistry
     private volatile bool _initialized;
     private readonly object _initLock = new();
 
+    private const string NonWhitespacePattern = "\\S";
+
     private static readonly JsonSerializerOptions WriteOptions = new()
     {
         WriteIndented = false
@@ -229,8 +231,6 @@ internal class NodeSchemaRegistry : INodeSchemaRegistry
         root["x-nodeKind"] = kind;
         return SerializeObject(root);
     }
-
-    private const string NonWhitespacePattern = "\\S";
 
     /// <summary>
     /// Injects the [NodeRequiresExactlyOneOf] attribute as a "oneOf" of "required" alternatives, one per
