@@ -29,7 +29,7 @@ public sealed record VerifiedPrincipal(
     string? PreferredChannel = null)
 {
     /// <summary>
-    ///     AB#10592: the OAuth client the caller's validated token was issued to (its <c>client_id</c> claim), set by a
+    ///     The OAuth client the caller's validated token was issued to (its <c>client_id</c> claim), set by a
     ///     trigger that verified a bearer token. The adapter names the caller by it in the engine's write-guard log lines
     ///     (<c>RtSecurityContext.ClientId</c>), never by the subject. <c>null</c> for callers resolved without a token
     ///     (directory channels) or when the token carries none. Grants nothing. An init-only member, not a constructor
