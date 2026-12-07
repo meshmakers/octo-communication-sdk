@@ -269,6 +269,21 @@ public class PipelineExecutionException : Exception
     }
 
     /// <summary>
+    /// Exception thrown when a configuration property carries a value outside its allowed range
+    /// </summary>
+    /// <param name="nodePath">Path to the node</param>
+    /// <param name="configurationPropertyName">Name of the configured property</param>
+    /// <param name="value">The configured value</param>
+    /// <param name="allowedRange">The allowed range, e.g. '0..28'</param>
+    /// <returns></returns>
+    public static Exception ConfigurationPropertyOutOfRange(NodePath nodePath, string configurationPropertyName,
+        string value, string allowedRange)
+    {
+        return new PipelineExecutionException(
+            $"[{nodePath}]: Configuration property '{configurationPropertyName}' is {value}, allowed is {allowedRange}");
+    }
+
+    /// <summary>
     /// Exception thrown when a configuration property is set but carries no value
     /// </summary>
     /// <param name="nodePath">Path to the node</param>

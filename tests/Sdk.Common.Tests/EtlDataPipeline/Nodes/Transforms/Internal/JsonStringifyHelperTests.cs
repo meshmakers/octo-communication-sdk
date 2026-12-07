@@ -73,8 +73,15 @@ public class JsonStringifyHelperTests
         var stj = JsonNode.Parse(json);
         var newtonsoft = JToken.Parse(json);
 
-        Assert.Equal(newtonsoft.ToString(), JsonStringifyHelper.ToLegacyString(stj));
+        Assert.Equal(NewtonsoftIndentedWithLf(newtonsoft), JsonStringifyHelper.ToLegacyString(stj));
     }
+
+    /// <summary>
+    /// Newtonsoft's indented writer ends lines with Environment.NewLine (CR+LF on Windows), the helper always with LF.
+    /// The parity these tests guard is indentation and escaping, not the platform's line ending (AB#5176), so the
+    /// expected text is taken with LF on every platform; the helper's output is compared unchanged.
+    /// </summary>
+    private static string NewtonsoftIndentedWithLf(JToken token) => token.ToString().ReplaceLineEndings("\n");
 
     [Theory]
     [InlineData("{\"name\":\"Mühle & Co <x>\"}")]
@@ -91,6 +98,6 @@ public class JsonStringifyHelperTests
         var stj = JsonNode.Parse(json);
         var newtonsoft = JToken.Parse(json);
 
-        Assert.Equal(newtonsoft.ToString(), JsonStringifyHelper.ToLegacyString(stj));
+        Assert.Equal(NewtonsoftIndentedWithLf(newtonsoft), JsonStringifyHelper.ToLegacyString(stj));
     }
 }
