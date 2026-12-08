@@ -9,7 +9,7 @@ applies_to: src/Sdk.Pipeline/EtlDataPipeline/Nodes/**, src/Sdk.Pipeline/EtlDataP
 - **Control**: `ForEach`, `For`, `Group`, `If`, `Switch`, `ObjectIterator`, `SelectByPath`, `Fail`
 - **Extracts**: `SetJson`, `SetPrimitiveValue`, `SetArrayOfPrimitiveValues`,
   `GetPipelineConfigByWellKnownName`
-- **Transforms**: `Concat`, `FormatString`, `Map`, `Project`, `Flatten`, `Join`, `Distinct`, `GroupBy` (not the editor container `Group`), `Sort`, `Take`, `Math`,
+- **Transforms**: `Concat`, `FormatString`, `Map`, `Project`, `Flatten`, `Join`, `Distinct`, `GroupBy` (not the editor container `Group`), `Sort`, `Take`, `Count`, `Math`,
   `LinearScaler`, `Hash`, `Base64Encode`/`Decode`, `Gzip`/`Gunzip`, `ConvertDataType`, `DateTime`, `TransformString`,
   `ExecuteCSharp`, `Logger`, `PrintDebug`, `SumAggregation`
 - **Loads**: `ToPipelineDataEvent@1`, `ToWebhook@1`, `SetPipelineExecutionResult@1`
@@ -67,6 +67,23 @@ precedence over `count` and `skip` (as `For@1`'s `countPath`).
   both fails the node with a `PipelineConfigurationException` naming the node path.
 
 Tests: `TakeNodeTests` (node behaviour), `TakeNodeConfigurationTests` (YAML, pipeline schema).
+
+## `Count@1` counts the items of an array
+
+Writes the number of items of the array at `path` to `targetPath` as an integer (a JSON number without
+fraction, `7`, not `7.0`). There is no filter: count a filtered list by filtering it first.
+
+- **Empty, missing, null**: an empty array, a missing `path` and a `null` value all write `0`. Unlike
+  `Sort@1` and `Take@1`, the target is written in every case, so a later node can rely on it.
+- **Not an array**: an object or a primitive at `path` fails the node with
+  `PipelineExecutionException.PathMustBeArray`, which names the node path; it is never counted as 1.
+- **Deployment**: the schema requires a non-empty `targetPath` (`CountNodeSchemaProcessor`, an NJsonSchema
+  `[JsonSchemaProcessor]`, because `targetPath` inherits the default `$`) and rejects unknown properties
+  (`[NodeSchemaStrict]`). At runtime an empty `targetPath` fails the node with a `PipelineConfigurationException`
+  naming the node path.
+
+Tests: `CountNodeTests` (node behaviour), `CountNodeConfigurationTests` (YAML, pipeline schema),
+`TopNWithCountPipelineTests` (`Sort@1`, `Take@1` and `Count@1` in one pipeline).
 
 ## `Math@1` rounding mode
 

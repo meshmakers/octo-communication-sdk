@@ -7,6 +7,11 @@ collect under `Unreleased` until the next communication release train.
 
 ### Added
 
+- New transformation node `Count@1` (AB#9944, Feature AB#5953): writes the number of items of the array at `path`
+  to `targetPath` as an integer. An empty array, a missing path and a null value give 0; an object or primitive
+  fails the node naming its path. The schema requires a non-empty `targetPath` and rejects unknown properties.
+  Details: `docs/nodes.md`.
+
 - New transformation nodes `Gzip@1` and `Gunzip@1` (Feature AB#9505): compress a value from `valuePath` or `value`
   with gzip (RFC 1952) and restore it byte-exact. Bytes are base64 strings in the data context (the `Hash@1`
   convention); text is encoded strictly with `encoding` (`Utf8` default); `compressionLevel` `Optimal` (default),

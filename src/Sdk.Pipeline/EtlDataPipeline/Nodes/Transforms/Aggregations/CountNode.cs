@@ -1,0 +1,67 @@
+using Meshmakers.Octo.Sdk.Common.EtlDataPipeline.Configuration;
+using Meshmakers.Octo.Sdk.Common.Services;
+using NJsonSchema;
+using NJsonSchema.Annotations;
+using NJsonSchema.Generation;
+
+namespace Meshmakers.Octo.Sdk.Common.EtlDataPipeline.Nodes.Transforms.Aggregations;
+
+/// <summary>
+/// Configuration for counting the items of an array.
+/// </summary>
+[NodeName("Count", 1)]
+[NodeSchemaStrict]
+[JsonSchemaProcessor(typeof(CountNodeSchemaProcessor))]
+public record CountNodeConfiguration : SourceTargetPathNodeConfiguration;
+
+/// <summary>
+/// Requires a non-empty <c>targetPath</c> in the schema of <c>Count@1</c>.
+/// </summary>
+public sealed class CountNodeSchemaProcessor : ISchemaProcessor
+{
+    /// <inheritdoc />
+    public void Process(SchemaProcessorContext context)
+    {
+        if (context.ContextualType.Type != typeof(CountNodeConfiguration))
+        {
+            return;
+        }
+
+        var withTargetPath = new JsonSchema();
+        withTargetPath.RequiredProperties.Add("targetPath");
+        withTargetPath.Properties["targetPath"] = new JsonSchemaProperty { Type = JsonObjectType.String, MinLength = 1 };
+
+        context.Schema.AllOf.Add(withTargetPath);
+    }
+}
+
+/// <summary>
+/// Writes the number of items of the array at <c>path</c> to <c>targetPath</c> as an integer.
+/// An empty array, a missing path and a null value count 0; any other non-array value fails the node.
+/// </summary>
+[NodeConfiguration(typeof(CountNodeConfiguration))]
+// ReSharper disable once ClassNeverInstantiated.Global
+public class CountNode(NodeDelegate next) : IPipelineNode
+{
+    /// <inheritdoc />
+    public async Task ProcessObjectAsync(IDataContext dataContext, INodeContext nodeContext)
+    {
+        var c = nodeContext.GetNodeConfiguration<CountNodeConfiguration>();
+        if (string.IsNullOrWhiteSpace(c.TargetPath))
+        {
+            throw new PipelineConfigurationException(
+                $"[{nodeContext.NodePath}]: Count@1 needs a 'targetPath'.");
+        }
+
+        var count = dataContext.GetKind(c.Path) switch
+        {
+            DataKind.Undefined or DataKind.Null => 0,
+            DataKind.Array => dataContext.Length(c.Path),
+            _ => throw PipelineExecutionException.PathMustBeArray(nodeContext.NodePath, nameof(c.Path), c.Path)
+        };
+
+        dataContext.Set(c.TargetPath, count, c.DocumentMode, c.TargetValueKind, c.TargetValueWriteMode);
+
+        await next(dataContext, nodeContext);
+    }
+}
