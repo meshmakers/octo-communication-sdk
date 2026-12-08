@@ -110,7 +110,9 @@ internal class NodeSchemaRegistry : INodeSchemaRegistry
                     Converters = { new JsonStringEnumConverter() }
                 }
             };
-            var schema = JsonSchema.FromType(configType, settings);
+            // Process-wide lock: NJsonSchema's XML docs reading is not thread-safe. _initLock only
+            // guards this instance.
+            var schema = NJsonSchemaGenerationGate.FromType(configType, settings);
             schemaJson = ConvertEnumsToConstantCase(schema.ToJson());
             schemaJson = RemoveAdditionalPropertiesConstraint(schemaJson);
             schemaJson = SimplifyNullableOneOf(schemaJson);

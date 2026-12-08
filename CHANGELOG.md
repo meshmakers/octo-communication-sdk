@@ -110,6 +110,14 @@ collect under `Unreleased` until the next communication release train.
 
 ### Fixed
 
+- **AB#10705** — Pipeline schema generation no longer hangs or loses descriptions when two schema registries generate
+  at the same time (parallel tests, several adapters in one process). NJsonSchema's XML docs reading
+  (Namotion.Reflection 3.5.0) edits a static cache in place without a lock; every `JsonSchema.FromType` of the SDK now
+  runs under one process-wide lock (`NJsonSchemaGenerationGate`). Consumers get the fix with the next package: the
+  mesh adapter (and the adapters built on its SDK), the SAP, Loxone and Modbus adapters, and every other adapter built
+  on `Sdk.Pipeline` or `Sdk.Adapters`. The test projects log the name of a test that runs longer than 30 s
+  (`xunit.runner.json`, `longRunningTestSeconds`).
+
 - An adapter that is stopped before its hub connection is up no longer logs
   `Error during initialization of adapter execution service` or reports a failed deployment
   (AB#10402): `AdapterExecutionService.StartAsync` treats the cancellation of a requested stop as a

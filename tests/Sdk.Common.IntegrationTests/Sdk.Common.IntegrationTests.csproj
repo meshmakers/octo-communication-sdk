@@ -36,4 +36,9 @@
         <ProjectReference Include="..\..\src\Sdk.Pipeline\Sdk.Pipeline.csproj" />
     </ItemGroup>
 
+    <ItemGroup>
+        <!-- Report tests that run longer than 30 s by name (below the 60 s round timeout of the schema concurrency test), so a hang names itself in the CI log. -->
+        <Content Include="xunit.runner.json" CopyToOutputDirectory="PreserveNewest" />
+    </ItemGroup>
+
 </Project>
