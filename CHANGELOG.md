@@ -7,6 +7,14 @@ collect under `Unreleased` until the next communication release train.
 
 ### Added
 
+- New transformation nodes `Gzip@1` and `Gunzip@1` (Feature AB#9505): compress a value from `valuePath` or `value`
+  with gzip (RFC 1952) and restore it byte-exact. Bytes are base64 strings in the data context (the `Hash@1`
+  convention); text is encoded strictly with `encoding` (`Utf8` default); `compressionLevel` `Optimal` (default),
+  `Fastest` or `SmallestSize`; `Gunzip@1` writes text or bytes (`outputType: String|Bytes`) and fails above
+  `maxOutputBytes` (default 64 MiB). Invalid, truncated or corrupt gzip data, a missing value and an invalid
+  configuration fail the node with node path and a `COMPRESSION_*` code. The schema rejects invalid configurations
+  at deploy time. Details: `docs/nodes.md`.
+
 - **AB#10592** — `VerifiedPrincipal.ClientId` (init-only, `string?`): the `client_id` of a verified bearer caller, set by
   the trigger that verified the token, so the mesh adapter names the caller in the engine's write-guard log lines by
   its client, never by the subject. Not a constructor parameter: the record's constructor stays binary compatible.

@@ -78,6 +78,8 @@ public static class ServiceCollectionExtensions
         pipelineBuilder.RegisterNodeConfiguration<Base64DecodeNodeConfiguration>();
         pipelineBuilder.RegisterNodeConfiguration<TransformStringNodeConfiguration>();
         pipelineBuilder.RegisterNodeConfiguration<HashNodeConfiguration>();
+        pipelineBuilder.RegisterNodeConfiguration<GzipNodeConfiguration>();
+        pipelineBuilder.RegisterNodeConfiguration<GunzipNodeConfiguration>();
 
         // Register trigger nodes
 #if NET10_0_OR_GREATER
@@ -179,6 +181,8 @@ public static class ServiceCollectionExtensions
         builder.RegisterNode<Base64DecodeNode>();
         builder.RegisterNode<TransformStringNode>();
         builder.RegisterNode<HashNode>();
+        builder.RegisterNode<GzipNode>();
+        builder.RegisterNode<GunzipNode>();
 
         // Register trigger nodes
 #if NET10_0_OR_GREATER

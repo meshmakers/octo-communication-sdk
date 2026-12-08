@@ -46,4 +46,8 @@
         <Content Include="xunit.runner.json" CopyToOutputDirectory="PreserveNewest" />
     </ItemGroup>
 
+    <ItemGroup>
+        <None Update="TestData\Gzip\**" CopyToOutputDirectory="PreserveNewest" />
+    </ItemGroup>
+
 </Project>
