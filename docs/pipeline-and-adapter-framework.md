@@ -31,7 +31,7 @@ Background for the code in `src/Sdk.Pipeline`, `src/Sdk.Adapters` and `src/Sdk.P
   NJsonSchema reads XML docs through Namotion.Reflection, whose static XML docs cache resolves `<inheritdoc />` by
   editing cached elements in place without a lock: two registries generating at the same time (parallel tests, or
   two adapters in one process) could spin forever in `XContainer.RemoveNode` or lose descriptions. Never call
-  `JsonSchema.FromType` or a `JsonSchemaGenerator` directly; `SchemaGenerationConcurrencyTests` fails the build on a
+  `JsonSchema.FromType` or a `JsonSchemaGenerator` directly; `SchemaGenerationConcurrencyTests` fails the test run on a
   direct call in `src/` and generates the schema on eight threads with a cold XML docs cache
 - All enum values in the schema use CONSTANT_CASE format (e.g. `NOT_EQUALS`, `DATE_TIME`)
 - Unknown properties are allowed by the schema: `additionalProperties: false` is removed from every node schema, so
@@ -58,5 +58,7 @@ Background for the code in `src/Sdk.Pipeline`, `src/Sdk.Adapters` and `src/Sdk.P
 - **Schema generation concurrency** (`SchemaGenerationConcurrencyTests`): runs in its own non-parallel collection
   (`SchemaGeneration`) because it clears Namotion.Reflection's static XML docs cache; every round has a timeout, so a
   regression fails instead of hanging the run.
-- **Hung tests name themselves**: every test project has an `xunit.runner.json` with `longRunningTestSeconds: 60`
-  and `diagnosticMessages: true`, so the runner logs the name of a test that runs longer than a minute.
+- **Hung tests name themselves**: every test project has an `xunit.runner.json` with `longRunningTestSeconds: 30`
+  and `diagnosticMessages: true`, so the runner logs the name of a test that runs longer than 30 seconds. The
+  threshold stays below the 60-second round timeout of `SchemaGenerationConcurrencyTests`, so a hung schema
+  generation is named before the test fails; the whole suite takes about 20 seconds.
