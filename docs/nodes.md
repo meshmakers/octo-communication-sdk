@@ -10,7 +10,7 @@ applies_to: src/Sdk.Pipeline/EtlDataPipeline/Nodes/**, src/Sdk.Pipeline/EtlDataP
 - **Extracts**: `SetJson`, `SetPrimitiveValue`, `SetArrayOfPrimitiveValues`,
   `GetPipelineConfigByWellKnownName`
 - **Transforms**: `Concat`, `FormatString`, `Map`, `Project`, `Flatten`, `Join`, `Distinct`, `GroupBy` (not the editor container `Group`), `Sort`, `Take`, `Math`,
-  `LinearScaler`, `Hash`, `Base64Encode`/`Decode`, `ConvertDataType`, `DateTime`, `TransformString`,
+  `LinearScaler`, `Hash`, `Base64Encode`/`Decode`, `Gzip`/`Gunzip`, `ConvertDataType`, `DateTime`, `TransformString`,
   `ExecuteCSharp`, `Logger`, `PrintDebug`, `SumAggregation`
 - **Loads**: `ToPipelineDataEvent@1`, `ToWebhook@1`, `SetPipelineExecutionResult@1`
 - **Buffering**: `Buffer`, `BufferRetrieval`
@@ -270,3 +270,56 @@ Tests: `FailNodeTests` (node behaviour), `FailNodePipelineTests` (orchestrator, 
 execution record through `AdapterTriggerContext`), `FailNodeSchemaTests` (deploy-time validation as the
 controller does it), and the trigger tests `FromPipelineDataEventNodeTests`,
 `FromExecutePipelineCommandNodeTests`, `PollingServiceTests`, `BufferSchedulerTests` and `BufferRetrievalNodeTests`.
+
+## `Gzip@1` and `Gunzip@1` compress and restore a value losslessly
+
+`Gzip@1` compresses a value with gzip (RFC 1952) and writes the compressed bytes to `targetPath`; `Gunzip@1` restores
+it byte-exact. Both read the input from exactly one of `valuePath` (data context) and `value` (static string) and write
+with the usual target options. Files: `Nodes/Transforms/GzipNode.cs`, `GunzipNode.cs`, `GzipCodec.cs`.
+
+- **Byte representation**: bytes in the data context are a **base64 string** (standard alphabet, padded), the
+  convention of `Hash@1` (`inputFormat: Base64`) and `Base64Decode@1`; the data context has no binary type. The output
+  of `Gzip@1` is always such a string; `Gunzip@1` reads one.
+- **Text**: `Gzip@1` with `inputType: String` (default) encodes a string with `encoding` (`Utf8` default, `Utf16`,
+  `Utf16BigEndian`, `Utf32`, `Ascii`, `Latin1`; no byte order mark); any other JSON value (number, boolean, object,
+  array) is compressed as its compact JSON text. `inputType: Bytes` reads a base64 string and compresses its bytes.
+  `Gunzip@1` writes the text decoded with `encoding` (`outputType: String`, default) or the bytes as base64
+  (`outputType: Bytes`). Encoders and decoders are strict: a character the encoding cannot represent, or bytes that
+  are not valid in it, fail the node (`COMPRESSION_INVALID_TEXT`) instead of being replaced by `?` or U+FFFD, so a
+  round trip is either exact or an error.
+- **Compression**: `compressionLevel` `Optimal` (default), `Fastest`, `SmallestSize` (`System.IO.Compression`
+  levels). An empty input is written as a valid empty gzip member: `GZipStream` writes nothing at all when nothing was
+  written to it, which no gzip tool accepts.
+- **Decompression**: several concatenated gzip members are read as one stream (as `gzip -d` does). The input must
+  start with the gzip magic bytes; `GZipStream` returns the data read so far without an error when the input ends
+  inside a member, so the node compares the trailer of the last member (CRC32 and size, RFC 1952) with the end of
+  the output and fails on a mismatch; a last member with size 0 must end with an empty final deflate block, so a
+  cut through zero bytes is not taken for an empty member. A corrupt stream or a wrong checksum fails the same way
+  (`COMPRESSION_INVALID_GZIP_DATA`).
+- **Limit**: `maxOutputBytes` (default 67108864 = 64 MiB, 1 to 536870912 = 512 MiB, so that the output fits into one .NET string as text or base64) caps the decompressed size; the node reads in
+  chunks and fails as soon as the output would exceed it (`COMPRESSION_OUTPUT_TOO_LARGE`), so a decompression bomb
+  never materialises more than the limit.
+- **Errors**: every failure is `[<node path>]: <code>: <node> <message>`, with the codes in `GzipErrorCodes`
+  (`COMPRESSION_INVALID_CONFIGURATION`, `COMPRESSION_VALUE_NOT_SET`, `COMPRESSION_INVALID_INPUT`,
+  `COMPRESSION_INVALID_GZIP_DATA`, `COMPRESSION_OUTPUT_TOO_LARGE`, `COMPRESSION_INVALID_TEXT`). Configuration errors
+  are `PipelineConfigurationException`, the others `PipelineExecutionException`. A missing or null `valuePath` value
+  fails the node; there is no silent null. Messages never contain the payload.
+- **Target**: `targetPath` must name a path below the root. It defaults to `$` in `TargetPathNodeConfiguration`, so
+  a missing `targetPath` would replace the whole data context with a string; both nodes reject `$` (and a blank
+  path) with `COMPRESSION_INVALID_CONFIGURATION`.
+- **Deployment**: both configurations are `[NodeSchemaStrict]`; `GzipNodeSchemaProcessor` requires exactly one of
+  `value` (a string) and `valuePath` (a non-blank string) and a `targetPath` other than `$`. Enums and the
+  `maxOutputBytes` range (`[Range]`) come from the configuration type. The controller applies the schema only with
+  `EnablePipelineSchemaValidation` (default off); an unknown property is rejected at deployment either way, by the
+  adapter's deserializer. At run time both-or-neither of `value`/`valuePath`, the target path, an unknown enum value
+  and the `maxOutputBytes` range fail the node with `COMPRESSION_INVALID_CONFIGURATION`. Option properties are
+  nullable (YamlDotNet rule above), the defaults are resolved in the node.
+- **Secrets**: like `Base64Encode@1`, the output is a reversible encoding that the by-value redaction of
+  registered secrets does not recognise. Do not compress a value that holds a revealed secret: debug snapshots and
+  `SetPipelineExecutionResult@1` would show it, and anyone can decompress it.
+- **Verify before store** needs no extra node: `Gzip@1` to `$.xmlGz`, `Gunzip@1` from there to `$.xmlCheck`, `If@1`
+  (`path: $.xmlCheck`, `operator: NotEquals`, `valuePath: $.xml`) with a `Fail@1` inside, then the store step.
+
+Tests: `GzipNodeTests` (round trips incl. a 5 MB XML and binary data, interop with the `gzip -9 -n` fixture
+`TestData/Gzip/sample.xml.gz` and `GZipStream`, errors, decompression bomb), `GzipNodeConfigurationTests` (YAML,
+pipeline schema, the verify-before-store pipeline through the orchestrator).
