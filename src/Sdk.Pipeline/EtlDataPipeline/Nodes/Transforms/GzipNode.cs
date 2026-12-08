@@ -52,7 +52,7 @@ public record GzipNodeConfiguration : TargetPathNodeConfiguration
 
 /// <summary>
 /// Requires exactly one of <c>value</c> (a string) and <c>valuePath</c> (a non-blank string), and requires
-/// <c>targetPath</c>, in the schema of <c>Gzip@1</c> and <c>Gunzip@1</c>.
+/// <c>targetPath</c> below the root (not <c>$</c>), in the schema of <c>Gzip@1</c> and <c>Gunzip@1</c>.
 /// </summary>
 public sealed class GzipNodeSchemaProcessor : ISchemaProcessor
 {
@@ -88,7 +88,9 @@ public sealed class GzipNodeSchemaProcessor : ISchemaProcessor
 
         if (context.Schema.Properties.TryGetValue("targetPath", out var targetPath))
         {
+            // Below the root: "$" would replace the whole data context with the result.
             targetPath.MinLength = 1;
+            targetPath.Pattern = @"^(?!\s*\$\s*$)\s*\S";
         }
     }
 }
@@ -110,6 +112,7 @@ public class GzipNode(NodeDelegate next) : IPipelineNode
         GzipCodec.ValidateEnum(nodeContext, NodeName, c.InputType, "inputType");
         GzipCodec.ValidateEnum(nodeContext, NodeName, c.Encoding, "encoding");
         GzipCodec.ValidateEnum(nodeContext, NodeName, c.CompressionLevel, "compressionLevel");
+        GzipCodec.ValidateTargetPath(nodeContext, NodeName, c.TargetPath);
 
         var value = GzipCodec.ReadValue(dataContext, nodeContext, NodeName, c.Value, c.ValuePath);
         var input = (c.InputType ?? GzipValueType.String) == GzipValueType.Bytes

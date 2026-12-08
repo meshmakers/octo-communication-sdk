@@ -42,11 +42,11 @@ public record GunzipNodeConfiguration : TargetPathNodeConfiguration
     public GzipTextEncoding? Encoding { get; set; }
 
     /// <summary>
-    /// Maximum size of the decompressed data in bytes. Default 67108864 (64 MiB). Larger data fails the node
-    /// (protection against decompression bombs).
+    /// Maximum size of the decompressed data in bytes, 1 to 2147483591. Default 67108864 (64 MiB). Larger data
+    /// fails the node (protection against decompression bombs).
     /// </summary>
     [PropertyGroup("Options", 3)]
-    [Range(1, long.MaxValue)]
+    [Range(1, 2147483591)]
     public long? MaxOutputBytes { get; set; }
 }
 
@@ -66,11 +66,12 @@ public class GunzipNode(NodeDelegate next) : IPipelineNode
         var c = nodeContext.GetNodeConfiguration<GunzipNodeConfiguration>();
         GzipCodec.ValidateEnum(nodeContext, NodeName, c.OutputType, "outputType");
         GzipCodec.ValidateEnum(nodeContext, NodeName, c.Encoding, "encoding");
+        GzipCodec.ValidateTargetPath(nodeContext, NodeName, c.TargetPath);
         var maxOutputBytes = c.MaxOutputBytes ?? GzipCodec.DefaultMaxOutputBytes;
-        if (maxOutputBytes < 1)
+        if (maxOutputBytes is < 1 or > GzipCodec.MaxAllowedOutputBytes)
         {
             throw GzipCodec.Error(nodeContext, NodeName, GzipErrorCodes.InvalidConfiguration,
-                $"'maxOutputBytes' is {maxOutputBytes}, allowed is 1 or more.");
+                $"'maxOutputBytes' is {maxOutputBytes}, allowed is 1 to {GzipCodec.MaxAllowedOutputBytes}.");
         }
 
         var value = GzipCodec.ReadValue(dataContext, nodeContext, NodeName, c.Value, c.ValuePath);

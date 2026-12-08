@@ -295,7 +295,7 @@ with the usual target options. Files: `Nodes/Transforms/GzipNode.cs`, `GunzipNod
   inside a member, so the node compares the trailer of the last member (CRC32 and size, RFC 1952) with the end of
   the output and fails on a mismatch. A corrupt stream or a wrong checksum fails the same way
   (`COMPRESSION_INVALID_GZIP_DATA`).
-- **Limit**: `maxOutputBytes` (default 67108864 = 64 MiB, at least 1) caps the decompressed size; the node reads in
+- **Limit**: `maxOutputBytes` (default 67108864 = 64 MiB, 1 to 2147483591 = `Array.MaxLength`) caps the decompressed size; the node reads in
   chunks and fails as soon as the output would exceed it (`COMPRESSION_OUTPUT_TOO_LARGE`), so a decompression bomb
   never materialises more than the limit.
 - **Errors**: every failure is `[<node path>]: <code>: <node> <message>`, with the codes in `GzipErrorCodes`
@@ -303,10 +303,19 @@ with the usual target options. Files: `Nodes/Transforms/GzipNode.cs`, `GunzipNod
   `COMPRESSION_INVALID_GZIP_DATA`, `COMPRESSION_OUTPUT_TOO_LARGE`, `COMPRESSION_INVALID_TEXT`). Configuration errors
   are `PipelineConfigurationException`, the others `PipelineExecutionException`. A missing or null `valuePath` value
   fails the node; there is no silent null. Messages never contain the payload.
+- **Target**: `targetPath` must name a path below the root. It defaults to `$` in `TargetPathNodeConfiguration`, so
+  a missing `targetPath` would replace the whole data context with a string; both nodes reject `$` (and a blank
+  path) with `COMPRESSION_INVALID_CONFIGURATION`.
 - **Deployment**: both configurations are `[NodeSchemaStrict]`; `GzipNodeSchemaProcessor` requires exactly one of
-  `value` (a string) and `valuePath` (a non-blank string) and requires `targetPath`. Enums and `maxOutputBytes >= 1`
-  (`[Range]`) come from the configuration type. Option properties are nullable (YamlDotNet rule above), the defaults
-  are resolved in the node. At run time the same mistakes fail the node with `COMPRESSION_INVALID_CONFIGURATION`.
+  `value` (a string) and `valuePath` (a non-blank string) and a `targetPath` other than `$`. Enums and the
+  `maxOutputBytes` range (`[Range]`) come from the configuration type. The controller applies the schema only with
+  `EnablePipelineSchemaValidation` (default off); an unknown property is rejected at deployment either way, by the
+  adapter's deserializer. At run time both-or-neither of `value`/`valuePath`, the target path, an unknown enum value
+  and the `maxOutputBytes` range fail the node with `COMPRESSION_INVALID_CONFIGURATION`. Option properties are
+  nullable (YamlDotNet rule above), the defaults are resolved in the node.
+- **Secrets**: like `Base64Encode@1`, the output is a reversible encoding that the by-value redaction of
+  registered secrets does not recognise. Do not compress a value that holds a revealed secret: debug snapshots and
+  `SetPipelineExecutionResult@1` would show it, and anyone can decompress it.
 - **Verify before store** needs no extra node: `Gzip@1` to `$.xmlGz`, `Gunzip@1` from there to `$.xmlCheck`, `If@1`
   (`path: $.xmlCheck`, `operator: NotEquals`, `valuePath: $.xml`) with a `Fail@1` inside, then the store step.
 

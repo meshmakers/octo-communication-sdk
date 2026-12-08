@@ -88,6 +88,7 @@ public class GzipNodeConfigurationTests
     [InlineData("""{ "type": "Gzip@1", "value": "text", "targetPath": "$.zip", "compressionLevel": "Fastest", "encoding": "Utf8", "inputType": "String" }""")]
     [InlineData("""{ "type": "Gunzip@1", "valuePath": "$.zip", "targetPath": "$.xml" }""")]
     [InlineData("""{ "type": "Gunzip@1", "valuePath": "$.zip", "targetPath": "$.xml", "outputType": "Bytes", "maxOutputBytes": 1024 }""")]
+    [InlineData("""{ "type": "Gunzip@1", "valuePath": "$.zip", "targetPath": "$.a.b", "maxOutputBytes": 2147483591 }""")]
     public void Schema_ValidNode_IsAccepted(string node)
     {
         Assert.Empty(PipelineSchemaValidation.Validate(Pipeline(node)));
@@ -108,6 +109,9 @@ public class GzipNodeConfigurationTests
     [InlineData("""{ "type": "Gunzip@1", "valuePath": "$.zip", "targetPath": "$.xml", "maxOutputBytes": -5 }""")]
     [InlineData("""{ "type": "Gunzip@1", "valuePath": "$.zip", "targetPath": "$.xml", "outputType": "Json" }""")]
     [InlineData("""{ "type": "Gunzip@1", "valuePath": "$.zip", "targetPath": "$.xml", "maxSize": 10 }""")]
+    [InlineData("""{ "type": "Gunzip@1", "valuePath": "$.zip", "targetPath": "$.xml", "maxOutputBytes": 2147483592 }""")]
+    [InlineData("""{ "type": "Gunzip@1", "valuePath": "$.zip", "targetPath": "$" }""")]
+    [InlineData("""{ "type": "Gzip@1", "valuePath": "$.xml", "targetPath": " $ " }""")]
     public void Schema_InvalidNode_IsRejected_WithTheNodePath(string node)
     {
         var errors = PipelineSchemaValidation.Validate(Pipeline(node));

@@ -65,8 +65,8 @@ public enum GzipValueType
 /// </summary>
 public static class GzipErrorCodes
 {
-    /// <summary>The configuration is invalid (both or neither of value and valuePath, an unknown enum value,
-    /// a maxOutputBytes below 1).</summary>
+    /// <summary>The configuration is invalid (both or neither of value and valuePath, no targetPath or the root
+    /// <c>$</c>, an unknown enum value, a maxOutputBytes outside 1..2147483591).</summary>
     public const string InvalidConfiguration = "COMPRESSION_INVALID_CONFIGURATION";
 
     /// <summary>The value at valuePath is missing or null, or the static value is null.</summary>
@@ -93,6 +93,9 @@ internal static class GzipCodec
     /// <summary>Default of <c>Gunzip@1</c> maxOutputBytes: 64 MiB.</summary>
     public const long DefaultMaxOutputBytes = 64L * 1024 * 1024;
 
+    /// <summary>Largest allowed <c>Gunzip@1</c> maxOutputBytes: the largest byte array .NET can allocate.</summary>
+    public const long MaxAllowedOutputBytes = 2147483591;
+
     private const int BufferSize = 81920;
 
     /// <summary>A gzip member with no data: header (deflate, no flags, no time, OS unknown), an empty final fixed
@@ -114,6 +117,20 @@ internal static class GzipCodec
         {
             throw Error(nodeContext, nodeName, GzipErrorCodes.InvalidConfiguration,
                 $"'{propertyName}' has the unknown value '{v}'.");
+        }
+    }
+
+    /// <summary>
+    /// A target path must name a path below the root: writing the result to <c>$</c> would replace the whole data
+    /// context with a string. <c>targetPath</c> defaults to <c>$</c> in the base configuration, so a missing
+    /// <c>targetPath</c> is caught here too.
+    /// </summary>
+    public static void ValidateTargetPath(INodeContext nodeContext, string nodeName, string? targetPath)
+    {
+        if (string.IsNullOrWhiteSpace(targetPath) || targetPath.Trim() == "$")
+        {
+            throw Error(nodeContext, nodeName, GzipErrorCodes.InvalidConfiguration,
+                "needs a 'targetPath' below the root ('$' would replace the whole data context).");
         }
     }
 
