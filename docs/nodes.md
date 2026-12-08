@@ -293,7 +293,8 @@ with the usual target options. Files: `Nodes/Transforms/GzipNode.cs`, `GunzipNod
 - **Decompression**: several concatenated gzip members are read as one stream (as `gzip -d` does). The input must
   start with the gzip magic bytes; `GZipStream` returns the data read so far without an error when the input ends
   inside a member, so the node compares the trailer of the last member (CRC32 and size, RFC 1952) with the end of
-  the output and fails on a mismatch. A corrupt stream or a wrong checksum fails the same way
+  the output and fails on a mismatch; a last member with size 0 must end with an empty final deflate block, so a
+  cut through zero bytes is not taken for an empty member. A corrupt stream or a wrong checksum fails the same way
   (`COMPRESSION_INVALID_GZIP_DATA`).
 - **Limit**: `maxOutputBytes` (default 67108864 = 64 MiB, 1 to 536870912 = 512 MiB, so that the output fits into one .NET string as text or base64) caps the decompressed size; the node reads in
   chunks and fails as soon as the output would exceed it (`COMPRESSION_OUTPUT_TOO_LARGE`), so a decompression bomb

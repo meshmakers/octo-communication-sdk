@@ -338,6 +338,46 @@ public class GzipNodeTests(NodeFixture fixture) : IClassFixture<NodeFixture>
         AssertCoded(exception, nodeContext, GzipErrorCodes.InvalidGzipData);
     }
 
+    [Fact]
+    public async Task Gunzip_CutInsideAStoredBlockOfZeros_FailsInsteadOfReturningPartialData()
+    {
+        // Header, a stored final block that declares 100 bytes, but only 50 zero bytes follow: the last eight
+        // bytes read as CRC32 0 and size 0, which an empty member would also have.
+        byte[] header = [0x1F, 0x8B, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xFF];
+        byte[] storedBlockStart = [0x01, 0x64, 0x00, 0x9B, 0xFF];
+        var truncated = header.Concat(storedBlockStart).Concat(new byte[50]).ToArray();
+
+        var (exception, nodeContext) = await FailAsync(Json(new { zip = Convert.ToBase64String(truncated) }),
+            new GunzipNodeConfiguration { ValuePath = "$.zip", TargetPath = "$.text", OutputType = GzipValueType.Bytes });
+
+        AssertCoded(exception, nodeContext, GzipErrorCodes.InvalidGzipData);
+    }
+
+    [Fact]
+    public async Task Gunzip_EmptyMemberWithAStoredEmptyBlock_IsEmpty()
+    {
+        byte[] member = [0x1F, 0x8B, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xFF, 0x01, 0x00, 0x00, 0xFF, 0xFF, 0, 0, 0, 0, 0, 0, 0, 0];
+
+        var restored = await GunzipAsync(Json(new { zip = Convert.ToBase64String(member) }),
+            new GunzipNodeConfiguration { ValuePath = "$.zip", TargetPath = "$.text" });
+
+        Assert.Equal(string.Empty, restored);
+    }
+
+    [Fact]
+    public async Task Gunzip_DataFollowedByAnEmptyMember_IsDecompressed()
+    {
+        var compressed = GZipStreamCompress("data"u8.ToArray())
+            .Concat(Convert.FromBase64String(await GzipAsync(Json(new { text = "" }),
+                new GzipNodeConfiguration { ValuePath = "$.text", TargetPath = "$.zip" })))
+            .ToArray();
+
+        var restored = await GunzipAsync(Json(new { zip = Convert.ToBase64String(compressed) }),
+            new GunzipNodeConfiguration { ValuePath = "$.zip", TargetPath = "$.text" });
+
+        Assert.Equal("data", restored);
+    }
+
     [Theory]
     [InlineData("""{ "zip": "not base64!" }""")]
     [InlineData("""{ "zip": 42 }""")]

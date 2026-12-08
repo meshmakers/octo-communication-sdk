@@ -285,6 +285,14 @@ internal static class GzipCodec
             expectedSize = System.Buffers.Binary.BinaryPrimitives.ReverseEndianness(expectedSize);
         }
 
+        if (expectedSize == 0)
+        {
+            // An empty last member: CRC32 and size 0 alone would also match a cut through zero bytes (for example
+            // inside a stored block of zeros), whose output suffix of length 0 trivially "matches". A real empty
+            // member ends with an empty final deflate block right before its trailer.
+            return expectedCrc == 0 && EndsWithEmptyFinalBlock(input.AsSpan(0, input.Length - 8));
+        }
+
         if (expectedSize > output.Length)
         {
             return false;
@@ -292,6 +300,14 @@ internal static class GzipCodec
 
         return Crc32(output.AsSpan(output.Length - (int)expectedSize)) == expectedCrc;
     }
+
+    /// <summary>
+    /// The deflate data before a trailer ends with an empty final block: fixed Huffman (<c>03 00</c>, what zlib and
+    /// .NET write) or stored (<c>01 00 00 FF FF</c>).
+    /// </summary>
+    private static bool EndsWithEmptyFinalBlock(ReadOnlySpan<byte> deflateEnd) =>
+        deflateEnd.EndsWith((ReadOnlySpan<byte>)[0x03, 0x00]) ||
+        deflateEnd.EndsWith((ReadOnlySpan<byte>)[0x01, 0x00, 0x00, 0xFF, 0xFF]);
 
     private static uint Crc32(ReadOnlySpan<byte> data)
     {
