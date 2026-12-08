@@ -33,4 +33,9 @@
         <EmbeddedResource Include="TestData\*.json" />
     </ItemGroup>
 
+    <ItemGroup>
+        <!-- Report tests that run longer than 60 s by name, so a hang names itself in the CI log. -->
+        <Content Include="xunit.runner.json" CopyToOutputDirectory="PreserveNewest" />
+    </ItemGroup>
+
 </Project>

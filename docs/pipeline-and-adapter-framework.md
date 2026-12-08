@@ -27,6 +27,12 @@ Background for the code in `src/Sdk.Pipeline`, `src/Sdk.Adapters` and `src/Sdk.P
 **Pipeline Schema Generation**
 - `AdapterBuilder` and `WebAdapterBuilder` support `--generate-pipeline-schema <output-path>` CLI parameter
 - `NodeSchemaRegistry` discovers all registered pipeline nodes and generates a JSON Schema (`pipeline-schema.json`) describing available node configurations
+- Every schema generation from a .NET type goes through `NJsonSchemaGenerationGate.FromType`, one process-wide lock.
+  NJsonSchema reads XML docs through Namotion.Reflection, whose static XML docs cache resolves `<inheritdoc />` by
+  editing cached elements in place without a lock: two registries generating at the same time (parallel tests, or
+  two adapters in one process) could spin forever in `XContainer.RemoveNode` or lose descriptions. Never call
+  `JsonSchema.FromType` or a `JsonSchemaGenerator` directly; `SchemaGenerationConcurrencyTests` fails the build on a
+  direct call in `src/` and generates the schema on eight threads with a cold XML docs cache
 - All enum values in the schema use CONSTANT_CASE format (e.g. `NOT_EQUALS`, `DATE_TIME`)
 - Unknown properties are allowed by the schema: `additionalProperties: false` is removed from every node schema, so
   the deploy-time validation does not reject definitions it accepted before. This is a property of the schema only;
@@ -49,3 +55,8 @@ Background for the code in `src/Sdk.Pipeline`, `src/Sdk.Adapters` and `src/Sdk.P
 
 - **Pipeline parity suite** (`tests/Sdk.Common.PipelineParityTests/`): the authoritative Newtonsoft-oracle contract for STJ pipeline behaviour — read/write JSONPath parity, read-after-`Set`/multi-match operation parity (`OperationParityTests`), the overlay write-then-read predicate matrix (`OverlayWriteThenReadParityTests`), encoding byte-parity (`EncodingParityTests`, `UnsafeRelaxedJsonEscaping`), and attribute-value CLR-type round-trip parity. Newtonsoft defines correctness; documented irreducible divergences live in `AttributeValueParityCorpus`.
 - **Allocation/memory gates** (`tests/Sdk.Common.Tests/EtlDataPipeline/`): `ForEachMemoryBenchmark`, `DataContextBigDocReadAllocationGate`, `TypedGetAllocationGate`, and `DataContextChildSelectMatchesTests` read process-wide GC counters, so they are isolated in the `[CollectionDefinition("AllocationGates", DisableParallelization = true)]` collection (`AllocationGatesCollection.cs`) with frozen absolute ceilings — relative ratios flaked under xUnit parallel execution.
+- **Schema generation concurrency** (`SchemaGenerationConcurrencyTests`): runs in its own non-parallel collection
+  (`SchemaGeneration`) because it clears Namotion.Reflection's static XML docs cache; every round has a timeout, so a
+  regression fails instead of hanging the run.
+- **Hung tests name themselves**: every test project has an `xunit.runner.json` with `longRunningTestSeconds: 60`
+  and `diagnosticMessages: true`, so the runner logs the name of a test that runs longer than a minute.
