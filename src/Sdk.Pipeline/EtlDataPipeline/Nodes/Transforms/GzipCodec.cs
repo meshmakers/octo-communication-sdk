@@ -66,7 +66,7 @@ public enum GzipValueType
 public static class GzipErrorCodes
 {
     /// <summary>The configuration is invalid (both or neither of value and valuePath, no targetPath or the root
-    /// <c>$</c>, an unknown enum value, a maxOutputBytes outside 1..2147483591).</summary>
+    /// <c>$</c>, an unknown enum value, a maxOutputBytes outside 1..536870912).</summary>
     public const string InvalidConfiguration = "COMPRESSION_INVALID_CONFIGURATION";
 
     /// <summary>The value at valuePath is missing or null, or the static value is null.</summary>
@@ -93,8 +93,9 @@ internal static class GzipCodec
     /// <summary>Default of <c>Gunzip@1</c> maxOutputBytes: 64 MiB.</summary>
     public const long DefaultMaxOutputBytes = 64L * 1024 * 1024;
 
-    /// <summary>Largest allowed <c>Gunzip@1</c> maxOutputBytes: the largest byte array .NET can allocate.</summary>
-    public const long MaxAllowedOutputBytes = 2147483591;
+    /// <summary>Largest allowed <c>Gunzip@1</c> maxOutputBytes: 512 MiB. The output must still fit into one .NET
+    /// string (about 1.07e9 characters) as base64 (<c>outputType: Bytes</c>) or as text.</summary>
+    public const long MaxAllowedOutputBytes = 536870912;
 
     private const int BufferSize = 81920;
 

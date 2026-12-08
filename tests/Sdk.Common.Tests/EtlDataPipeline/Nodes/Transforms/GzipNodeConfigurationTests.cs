@@ -1,3 +1,5 @@
+using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
 using FakeItEasy;
 using Meshmakers.Octo.Communication.Contracts.DataTransferObjects;
 using Meshmakers.Octo.ConstructionKit.Contracts;
@@ -88,7 +90,7 @@ public class GzipNodeConfigurationTests
     [InlineData("""{ "type": "Gzip@1", "value": "text", "targetPath": "$.zip", "compressionLevel": "Fastest", "encoding": "Utf8", "inputType": "String" }""")]
     [InlineData("""{ "type": "Gunzip@1", "valuePath": "$.zip", "targetPath": "$.xml" }""")]
     [InlineData("""{ "type": "Gunzip@1", "valuePath": "$.zip", "targetPath": "$.xml", "outputType": "Bytes", "maxOutputBytes": 1024 }""")]
-    [InlineData("""{ "type": "Gunzip@1", "valuePath": "$.zip", "targetPath": "$.a.b", "maxOutputBytes": 2147483591 }""")]
+    [InlineData("""{ "type": "Gunzip@1", "valuePath": "$.zip", "targetPath": "$.a.b", "maxOutputBytes": 536870912 }""")]
     public void Schema_ValidNode_IsAccepted(string node)
     {
         Assert.Empty(PipelineSchemaValidation.Validate(Pipeline(node)));
@@ -109,9 +111,9 @@ public class GzipNodeConfigurationTests
     [InlineData("""{ "type": "Gunzip@1", "valuePath": "$.zip", "targetPath": "$.xml", "maxOutputBytes": -5 }""")]
     [InlineData("""{ "type": "Gunzip@1", "valuePath": "$.zip", "targetPath": "$.xml", "outputType": "Json" }""")]
     [InlineData("""{ "type": "Gunzip@1", "valuePath": "$.zip", "targetPath": "$.xml", "maxSize": 10 }""")]
-    [InlineData("""{ "type": "Gunzip@1", "valuePath": "$.zip", "targetPath": "$.xml", "maxOutputBytes": 2147483592 }""")]
+    [InlineData("""{ "type": "Gunzip@1", "valuePath": "$.zip", "targetPath": "$.xml", "maxOutputBytes": 536870913 }""")]
     [InlineData("""{ "type": "Gunzip@1", "valuePath": "$.zip", "targetPath": "$" }""")]
-    [InlineData("""{ "type": "Gzip@1", "valuePath": "$.xml", "targetPath": " $ " }""")]
+    [InlineData("""{ "type": "Gzip@1", "valuePath": "$.xml", "targetPath": "   " }""")]
     public void Schema_InvalidNode_IsRejected_WithTheNodePath(string node)
     {
         var errors = PipelineSchemaValidation.Validate(Pipeline(node));
@@ -119,6 +121,37 @@ public class GzipNodeConfigurationTests
         Assert.NotEmpty(errors);
         Assert.Contains(errors, e => e.StartsWith("/transformations/1"));
     }
+
+    /// <summary>
+    /// The communication controller compiles every schema pattern with <see cref="RegexOptions.NonBacktracking"/>;
+    /// a pattern it cannot compile (a lookaround) makes the whole adapter schema unusable for every deployment.
+    /// </summary>
+    [Fact]
+    public void Schema_PatternsOfBothNodes_CompileWithNonBacktracking()
+    {
+        var schema = JsonNode.Parse(new DataPipelineFixture().Services.BuildServiceProvider()
+            .GetRequiredService<IPipelineSchemaGenerator>().GenerateSchema())!;
+        var nodeSchemas = schema["$defs"]!["TransformationNode"]!["oneOf"]!.AsArray()
+            .Where(n => n!["properties"]!["type"]!["const"]!.GetValue<string>() is "Gzip@1" or "Gunzip@1")
+            .ToList();
+        Assert.Equal(2, nodeSchemas.Count);
+
+        var patterns = nodeSchemas.SelectMany(n => Patterns(n!)).ToList();
+        Assert.NotEmpty(patterns);
+        foreach (var pattern in patterns)
+        {
+            _ = new Regex(pattern, RegexOptions.NonBacktracking | RegexOptions.CultureInvariant);
+        }
+    }
+
+    private static IEnumerable<string> Patterns(JsonNode node) => node switch
+    {
+        JsonObject obj => obj.SelectMany(p => p.Key == "pattern" && p.Value is JsonValue v
+            ? [v.GetValue<string>()]
+            : p.Value is null ? [] : Patterns(p.Value)),
+        JsonArray array => array.Where(i => i is not null).SelectMany(i => Patterns(i!)),
+        _ => []
+    };
 
     // ---- verify before store -------------------------------------------------------------------------------------
 

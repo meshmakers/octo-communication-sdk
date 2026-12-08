@@ -405,7 +405,7 @@ public class GzipNodeTests(NodeFixture fixture) : IClassFixture<NodeFixture>
         new GunzipNodeConfiguration { TargetPath = "$.text" },
         new GunzipNodeConfiguration { TargetPath = "$.text", Value = "x", ValuePath = "$.zip" },
         new GunzipNodeConfiguration { TargetPath = "$.text", ValuePath = "$.zip", MaxOutputBytes = 0 },
-        new GunzipNodeConfiguration { TargetPath = "$.text", ValuePath = "$.zip", MaxOutputBytes = 2147483592 },
+        new GunzipNodeConfiguration { TargetPath = "$.text", ValuePath = "$.zip", MaxOutputBytes = 536870913 },
         new GunzipNodeConfiguration { TargetPath = "$", ValuePath = "$.zip" },
         new GunzipNodeConfiguration { ValuePath = "$.zip" },
         new GzipNodeConfiguration { TargetPath = " $ ", ValuePath = "$.text" },

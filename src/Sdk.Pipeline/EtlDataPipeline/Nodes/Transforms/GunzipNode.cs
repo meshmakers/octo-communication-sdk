@@ -42,11 +42,11 @@ public record GunzipNodeConfiguration : TargetPathNodeConfiguration
     public GzipTextEncoding? Encoding { get; set; }
 
     /// <summary>
-    /// Maximum size of the decompressed data in bytes, 1 to 2147483591. Default 67108864 (64 MiB). Larger data
+    /// Maximum size of the decompressed data in bytes, 1 to 536870912. Default 67108864 (64 MiB). Larger data
     /// fails the node (protection against decompression bombs).
     /// </summary>
     [PropertyGroup("Options", 3)]
-    [Range(1, 2147483591)]
+    [Range(1, 536870912)]
     public long? MaxOutputBytes { get; set; }
 }
 

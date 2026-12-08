@@ -88,9 +88,13 @@ public sealed class GzipNodeSchemaProcessor : ISchemaProcessor
 
         if (context.Schema.Properties.TryGetValue("targetPath", out var targetPath))
         {
-            // Below the root: "$" would replace the whole data context with the result.
+            // Below the root: "$" would replace the whole data context with the result. No lookaround in the
+            // pattern: the controller compiles schema patterns with RegexOptions.NonBacktracking, which rejects
+            // lookarounds and then cannot evaluate the schema at all. " $ " is caught by the node at run time.
             targetPath.MinLength = 1;
-            targetPath.Pattern = @"^(?!\s*\$\s*$)\s*\S";
+            targetPath.Pattern = @"\S";
+            targetPath.Not = new JsonSchema();
+            targetPath.Not.Enumeration.Add("$");
         }
     }
 }
