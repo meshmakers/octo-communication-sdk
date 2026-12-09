@@ -73,14 +73,24 @@ Tests: `TakeNodeTests` (node behaviour), `TakeNodeConfigurationTests` (YAML, pip
 Writes the number of items of the array at `path` to `targetPath` as an integer (a JSON number without
 fraction, `7`, not `7.0`). There is no filter: count a filtered list by filtering it first.
 
-- **Empty, missing, null**: an empty array, a missing `path` and a `null` value all write `0`. Unlike
-  `Sort@1` and `Take@1`, the target is written in every case, so a later node can rely on it.
+- **Write settings**: the count is written with the node's write settings, whose defaults
+  (`targetValueWriteMode: Overwrite`, `targetValueKind: Simple`, `documentMode: Extend`) give the plain number.
+  Other settings change the result: `targetValueKind: Array` writes `[7]`, and `Append` or `Prepend` add the count
+  to the array at `targetPath` (a new one-item array where there is no value, a failure where the value is not an
+  array). An explicit `targetPath: $` replaces the whole document with the number, whatever the write settings.
+- **Empty, missing, null**: when the array at the configured `path` is empty, or `path` points to no value or to
+  `null`, the node writes `0`. Unlike `Sort@1` and `Take@1`, the target is written in every case, so a later node
+  can rely on it. An omitted `path` is not a missing value: it defaults to `$`, the whole document, so an object
+  there fails the node (next point) and an array there is counted.
 - **Not an array**: an object or a primitive at `path` fails the node with
   `PipelineExecutionException.PathMustBeArray`, which names the node path; it is never counted as 1.
-- **Deployment**: the schema requires a non-empty `targetPath` (`CountNodeSchemaProcessor`, an NJsonSchema
-  `[JsonSchemaProcessor]`, because `targetPath` inherits the default `$`) and rejects unknown properties
-  (`[NodeSchemaStrict]`). At runtime an empty `targetPath` fails the node with a `PipelineConfigurationException`
-  naming the node path.
+- **Deployment**: the schema requires a `targetPath` with at least one non-whitespace character
+  (`CountNodeSchemaProcessor`, an NJsonSchema `[JsonSchemaProcessor]`) and rejects unknown properties
+  (`[NodeSchemaStrict]`). The Communication Controller checks the schema only when its option
+  `EnablePipelineSchemaValidation` is on (default off). The runtime check does not depend on it:
+  `CountNodeConfiguration` leaves `targetPath` unset instead of inheriting `$`, so an omitted, empty or blank
+  `targetPath` fails the node with a `PipelineConfigurationException` naming the node path, and never replaces the
+  document with the count.
 
 Tests: `CountNodeTests` (node behaviour), `CountNodeConfigurationTests` (YAML, pipeline schema),
 `TopNWithCountPipelineTests` (`Sort@1`, `Take@1` and `Count@1` in one pipeline).

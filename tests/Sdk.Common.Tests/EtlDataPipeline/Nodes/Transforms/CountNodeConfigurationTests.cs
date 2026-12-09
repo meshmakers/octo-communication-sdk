@@ -36,9 +36,26 @@ public class CountNodeConfigurationTests
         Assert.Equal("$.itemCount", config.TargetPath);
     }
 
+    [Fact]
+    public async Task Yaml_WithoutTargetPath_LeavesTargetPathUnset_InsteadOfTheInheritedRoot()
+    {
+        const string yaml = """
+                            transformations:
+                              - type: Count@1
+                                path: $.items
+                            """;
+
+        var root = await new DataPipelineFixture().Services.BuildServiceProvider()
+            .GetRequiredService<IPipelineConfigurationSerializer>().DeserializeAsync(yaml);
+
+        var config = Assert.IsType<CountNodeConfiguration>(Assert.Single(root.Transformations!));
+        Assert.Null(config.TargetPath);
+    }
+
     [Theory]
     [InlineData("""{ "type": "Count@1", "path": "$.items", "targetPath": "$.itemCount" }""")]
     [InlineData("""{ "type": "Count@1", "targetPath": "$.itemCount" }""")]
+    [InlineData("""{ "type": "Count@1", "path": "$.items", "targetPath": "$" }""")]
     public void Schema_ValidCountNode_IsAccepted(string countNode)
     {
         Assert.Empty(PipelineSchemaValidation.Validate(Pipeline(countNode)));
@@ -47,6 +64,7 @@ public class CountNodeConfigurationTests
     [Theory]
     [InlineData("""{ "type": "Count@1", "path": "$.items" }""")]
     [InlineData("""{ "type": "Count@1", "path": "$.items", "targetPath": "" }""")]
+    [InlineData("""{ "type": "Count@1", "path": "$.items", "targetPath": "  " }""")]
     [InlineData("""{ "type": "Count@1", "path": "$.items", "targetPath": null }""")]
     [InlineData("""{ "type": "Count@1", "path": "$.items", "targetPath": "$.itemCount", "filter": "$.x" }""")]
     public void Schema_WithoutTargetPathOrWithUnknownProperty_IsRejected_WithTheNodePath(string countNode)

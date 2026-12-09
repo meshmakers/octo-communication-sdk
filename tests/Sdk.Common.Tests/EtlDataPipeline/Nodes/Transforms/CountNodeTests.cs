@@ -110,6 +110,25 @@ public class CountNodeTests(NodeFixture fixture) : IClassFixture<NodeFixture>
     }
 
     [Fact]
+    public async Task OmittedTargetPath_FailsWithConfigurationError_InsteadOfReplacingTheDocument()
+    {
+        var (exception, nodeContext) =
+            await FailAsync("""{ "items": [ 1, 2 ] }""", new CountNodeConfiguration { Path = "$.items" });
+
+        Assert.IsType<PipelineConfigurationException>(exception);
+        Assert.Contains(nodeContext.NodePath.ToString(), exception.Message);
+    }
+
+    [Fact]
+    public async Task ExplicitRootTargetPath_IsAllowed_AndWritesTheCountAtTheRoot()
+    {
+        var ctx = await RunAsync("""{ "items": [ 1, 2 ] }""", Config("$"));
+
+        Assert.Equal(DataKind.Number, ctx.GetKind("$"));
+        Assert.Equal("2", ctx.Get<JsonNode>("$")!.ToJsonString());
+    }
+
+    [Fact]
     public async Task SourceArray_IsLeftUntouched()
     {
         var ctx = await RunAsync("""{ "items": [ 1, 2, 3 ] }""", Config());

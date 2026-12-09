@@ -12,10 +12,21 @@ namespace Meshmakers.Octo.Sdk.Common.EtlDataPipeline.Nodes.Transforms.Aggregatio
 [NodeName("Count", 1)]
 [NodeSchemaStrict]
 [JsonSchemaProcessor(typeof(CountNodeSchemaProcessor))]
-public record CountNodeConfiguration : SourceTargetPathNodeConfiguration;
+public record CountNodeConfiguration : SourceTargetPathNodeConfiguration
+{
+    /// <summary>
+    /// Leaves <see cref="TargetPathNodeConfiguration.TargetPath" /> unset instead of the inherited <c>$</c>, so a
+    /// definition without <c>targetPath</c> fails the node instead of replacing the whole document with the count
+    /// (also where the deploy-time schema validation is off). An explicit <c>$</c> is still allowed.
+    /// </summary>
+    public CountNodeConfiguration()
+    {
+        TargetPath = null!;
+    }
+}
 
 /// <summary>
-/// Requires a non-empty <c>targetPath</c> in the schema of <c>Count@1</c>.
+/// Requires a <c>targetPath</c> with at least one non-whitespace character in the schema of <c>Count@1</c>.
 /// </summary>
 public sealed class CountNodeSchemaProcessor : ISchemaProcessor
 {
@@ -29,7 +40,10 @@ public sealed class CountNodeSchemaProcessor : ISchemaProcessor
 
         var withTargetPath = new JsonSchema();
         withTargetPath.RequiredProperties.Add("targetPath");
-        withTargetPath.Properties["targetPath"] = new JsonSchemaProperty { Type = JsonObjectType.String, MinLength = 1 };
+        withTargetPath.Properties["targetPath"] = new JsonSchemaProperty
+        {
+            Type = JsonObjectType.String, MinLength = 1, Pattern = @"\S"
+        };
 
         context.Schema.AllOf.Add(withTargetPath);
     }
