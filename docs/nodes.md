@@ -76,8 +76,11 @@ fraction, `7`, not `7.0`). There is no filter: count a filtered list by filterin
 - **Write settings**: the count is written with the node's write settings, whose defaults
   (`targetValueWriteMode: Overwrite`, `targetValueKind: Simple`, `documentMode: Extend`) give the plain number.
   Other settings change the result: `targetValueKind: Array` writes `[7]`, and `Append` or `Prepend` add the count
-  to the array at `targetPath` (a new one-item array where there is no value, a failure where the value is not an
-  array). An explicit `targetPath: $` replaces the whole document with the number, whatever the write settings.
+  to the array at `targetPath`: a new one-item array where there is no value or `null`; any other value there
+  fails the node before anything is written, with `PipelineExecutionException.PathMustBeArray` naming the node
+  path and `targetPath`. With `documentMode: Replace` the document is cleared first, so the count lands in a new
+  one-item array. An explicit `targetPath: $` replaces the whole document with the number, whatever the write
+  settings.
 - **Empty, missing, null**: when the array at the configured `path` is empty, or `path` points to no value or to
   `null`, the node writes `0`. Unlike `Sort@1` and `Take@1`, the target is written in every case, so a later node
   can rely on it. An omitted `path` is not a missing value: it defaults to `$`, the whole document, so an object

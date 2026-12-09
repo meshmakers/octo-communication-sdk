@@ -52,6 +52,7 @@ public sealed class CountNodeSchemaProcessor : ISchemaProcessor
 /// <summary>
 /// Writes the number of items of the array at <c>path</c> to <c>targetPath</c> as an integer.
 /// An empty array, a missing path and a null value count 0; any other non-array value fails the node.
+/// With Append or Prepend, a target that holds a value other than an array fails the node, naming its path.
 /// </summary>
 [NodeConfiguration(typeof(CountNodeConfiguration))]
 // ReSharper disable once ClassNeverInstantiated.Global
@@ -73,6 +74,16 @@ public class CountNode(NodeDelegate next) : IPipelineNode
             DataKind.Array => dataContext.Length(c.Path),
             _ => throw PipelineExecutionException.PathMustBeArray(nodeContext.NodePath, nameof(c.Path), c.Path)
         };
+
+        // Append/Prepend add to an array; the data context fails a non-array target without the node path.
+        // Not for the root (always replaced) or documentMode Replace (the document is cleared first).
+        if (c.TargetValueWriteMode is TargetValueWriteModes.Append or TargetValueWriteModes.Prepend
+            && c.DocumentMode != DocumentModes.Replace
+            && c.TargetPath != "$"
+            && dataContext.GetKind(c.TargetPath) is not (DataKind.Undefined or DataKind.Null or DataKind.Array))
+        {
+            throw PipelineExecutionException.PathMustBeArray(nodeContext.NodePath, nameof(c.TargetPath), c.TargetPath);
+        }
 
         dataContext.Set(c.TargetPath, count, c.DocumentMode, c.TargetValueKind, c.TargetValueWriteMode);
 
