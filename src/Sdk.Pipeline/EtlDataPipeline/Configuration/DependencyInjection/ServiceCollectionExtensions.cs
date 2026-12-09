@@ -74,6 +74,7 @@ public static class ServiceCollectionExtensions
         pipelineBuilder.RegisterNodeConfiguration<DateTimeNodeConfiguration>();
         pipelineBuilder.RegisterNodeConfiguration<JoinNodeConfiguration>();
         pipelineBuilder.RegisterNodeConfiguration<SumAggregationNodeConfiguration>();
+        pipelineBuilder.RegisterNodeConfiguration<CountNodeConfiguration>();
         pipelineBuilder.RegisterNodeConfiguration<Base64EncodeNodeConfiguration>();
         pipelineBuilder.RegisterNodeConfiguration<Base64DecodeNodeConfiguration>();
         pipelineBuilder.RegisterNodeConfiguration<TransformStringNodeConfiguration>();
@@ -177,6 +178,7 @@ public static class ServiceCollectionExtensions
         builder.RegisterNode<DateTimeNode>();
         builder.RegisterNode<JoinNode>();
         builder.RegisterNode<SumAggregationNode>();
+        builder.RegisterNode<CountNode>();
         builder.RegisterNode<Base64EncodeNode>();
         builder.RegisterNode<Base64DecodeNode>();
         builder.RegisterNode<TransformStringNode>();

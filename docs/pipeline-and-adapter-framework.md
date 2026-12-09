@@ -38,7 +38,7 @@ Background for the code in `src/Sdk.Pipeline`, `src/Sdk.Adapters` and `src/Sdk.P
   the deploy-time validation does not reject definitions it accepted before. This is a property of the schema only;
   what the adapter's deserializer does with an unknown key is unchanged. A new node can opt in to
   rejecting them with `[NodeSchemaStrict]` on its configuration (node object only, nested objects stay lenient;
-  used by `Sort@1` and `Take@1`). Never mark a released node: definitions that deploy today would be rejected.
+  used by `Sort@1`, `Take@1` and `Count@1`). Never mark a released node: definitions that deploy today would be rejected.
 - Constraints the controller enforces at deploy time come from the configuration type: `required` members,
   `[MinLength]` (strings and lists), enums, and for rules across properties an NJsonSchema `[JsonSchemaProcessor]`
   on the configuration (e.g. `Take@1` needs `count` or `countPath`). The processor class must be public: NJsonSchema
