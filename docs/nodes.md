@@ -79,8 +79,12 @@ fraction, `7`, not `7.0`). There is no filter: count a filtered list by filterin
   to the array at `targetPath`: a new one-item array where there is no value or `null`; any other value there
   fails the node before anything is written, with `PipelineExecutionException.PathMustBeArray` naming the node
   path and `targetPath`. With `documentMode: Replace` the document is cleared first, so the count lands in a new
-  one-item array. An explicit `targetPath: $` replaces the whole document with the number, whatever the write
+  one-item array. An explicit `targetPath: $` replaces the whole document with the number, whatever the other write
   settings.
+- **`targetValueWriteMode: Merge`** merges an object into an object, and a count is never an object, so `Merge`
+  fails the node before anything is read or written, with a `PipelineConfigurationException` naming the node path,
+  `targetPath` and `Merge`. This holds for every `targetPath`, `$` included, and for `documentMode: Replace` (the
+  document is not cleared).
 - **Empty, missing, null**: when the array at the configured `path` is empty, or `path` points to no value or to
   `null`, the node writes `0`. Unlike `Sort@1` and `Take@1`, the target is written in every case, so a later node
   can rely on it. An omitted `path` is not a missing value: it defaults to `$`, the whole document, so an object

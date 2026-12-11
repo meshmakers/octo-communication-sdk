@@ -53,6 +53,7 @@ public sealed class CountNodeSchemaProcessor : ISchemaProcessor
 /// Writes the number of items of the array at <c>path</c> to <c>targetPath</c> as an integer.
 /// An empty array, a missing path and a null value count 0; any other non-array value fails the node.
 /// With Append or Prepend, a target that holds a value other than an array fails the node, naming its path.
+/// Merge always fails the node with a configuration error, before anything is written.
 /// </summary>
 [NodeConfiguration(typeof(CountNodeConfiguration))]
 // ReSharper disable once ClassNeverInstantiated.Global
@@ -66,6 +67,12 @@ public class CountNode(NodeDelegate next) : IPipelineNode
         {
             throw new PipelineConfigurationException(
                 $"[{nodeContext.NodePath}]: Count@1 needs a 'targetPath'.");
+        }
+
+        if (c.TargetValueWriteMode == TargetValueWriteModes.Merge)
+        {
+            throw new PipelineConfigurationException(
+                $"[{nodeContext.NodePath}]: Count@1 cannot write to targetPath '{c.TargetPath}' with targetValueWriteMode 'Merge': a count is never an object.");
         }
 
         var count = dataContext.GetKind(c.Path) switch

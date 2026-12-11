@@ -126,6 +126,12 @@ collect under `Unreleased` until the next communication release train.
 
 ### Fixed
 
+- `Count@1` with `targetValueWriteMode: Merge` fails the node with a `PipelineConfigurationException` naming the node
+  path and `targetPath`, before anything is written; before, the data context refused the number without the node
+  path, and with `documentMode: Replace` only after it had cleared the document. `targetPath: $` with `Merge`, which
+  replaced the document with the number, fails the same way. Append and Prepend onto an explicit
+  `null` target are now pinned by a test (a new one-item array). Details: `docs/nodes.md`.
+
 - **AB#10705** — Pipeline schema generation no longer hangs or loses descriptions when two schema registries generate
   at the same time (parallel tests, several adapters in one process). NJsonSchema's XML docs reading
   (Namotion.Reflection 3.5.0) edits a static cache in place without a lock; every `JsonSchema.FromType` of the SDK now

@@ -152,6 +152,39 @@ public class CountNodeTests(NodeFixture fixture) : IClassFixture<NodeFixture>
     }
 
     [Theory]
+    [InlineData(TargetValueWriteModes.Append)]
+    [InlineData(TargetValueWriteModes.Prepend)]
+    public async Task AppendOrPrepend_OntoAnExplicitNullTarget_WritesAOneItemArray(TargetValueWriteModes writeMode)
+    {
+        var ctx = await RunAsync("""{ "items": [ 1, 2 ], "itemCount": null }""", WriteConfig(writeMode));
+
+        Assert.Equal("[2]", RawTarget(ctx));
+    }
+
+    [Theory]
+    [InlineData("$.itemCount", DocumentModes.Extend)]
+    [InlineData("$.itemCount", DocumentModes.Replace)]
+    [InlineData("$", DocumentModes.Extend)]
+    public async Task Merge_FailsWithConfigurationError_NamingTheNodePathAndTargetPath_AndLeavesTheDocument(
+        string targetPath, DocumentModes documentMode)
+    {
+        var json = """{ "items": [ 1, 2 ], "itemCount": { "a": 1 } }""";
+        var config = WriteConfig(TargetValueWriteModes.Merge, targetPath: targetPath) with { DocumentMode = documentMode };
+
+        var (dataContext, nodeContext) = Prepare(json, config);
+        var fn = A.Fake<NodeDelegate>();
+
+        var exception = await Record.ExceptionAsync(() => new CountNode(fn).ProcessObjectAsync(dataContext, nodeContext));
+
+        Assert.IsType<PipelineConfigurationException>(exception);
+        Assert.Contains(nodeContext.NodePath.ToString(), exception.Message);
+        Assert.Contains($"'{targetPath}'", exception.Message);
+        Assert.Contains("Merge", exception.Message);
+        Assert.Equal(JsonNode.Parse(json)!.ToJsonString(), dataContext.Get<JsonNode>("$")!.ToJsonString());
+        A.CallTo(fn).MustNotHaveHappened();
+    }
+
+    [Theory]
     [InlineData(TargetValueWriteModes.Append, "[9,2]")]
     [InlineData(TargetValueWriteModes.Prepend, "[2,9]")]
     public async Task AppendOrPrepend_OntoAnArray_AddsTheCount(TargetValueWriteModes writeMode, string expected)
