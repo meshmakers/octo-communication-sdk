@@ -165,6 +165,7 @@ public class CountNodeTests(NodeFixture fixture) : IClassFixture<NodeFixture>
     [InlineData("$.itemCount", DocumentModes.Extend)]
     [InlineData("$.itemCount", DocumentModes.Replace)]
     [InlineData("$", DocumentModes.Extend)]
+    [InlineData("$", DocumentModes.Replace)]
     public async Task Merge_FailsWithConfigurationError_NamingTheNodePathAndTargetPath_AndLeavesTheDocument(
         string targetPath, DocumentModes documentMode)
     {

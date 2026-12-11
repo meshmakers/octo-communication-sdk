@@ -11,7 +11,9 @@ collect under `Unreleased` until the next communication release train.
   to `targetPath` as an integer. An empty array, a missing path and a null value give 0; an object or primitive
   fails the node naming its path. The schema requires a `targetPath` that is not blank and rejects unknown
   properties; an omitted `targetPath` fails the node at runtime instead of replacing the document with the count,
-  and `Append`/`Prepend` onto a target that is not an array fail the node naming its path.
+  and `Append`/`Prepend` onto a target that is not an array fail the node naming its path; onto no value or `null`
+  they write a new one-item array. `targetValueWriteMode: Merge` fails the node before anything is written, with a
+  `PipelineConfigurationException` naming the node path and `targetPath` (AB#10744), also for `targetPath: $`.
   Details: `docs/nodes.md`.
 
 - New transformation nodes `Gzip@1` and `Gunzip@1` (Feature AB#9505): compress a value from `valuePath` or `value`
@@ -125,12 +127,6 @@ collect under `Unreleased` until the next communication release train.
   kept verbatim by NLog when no arguments were given, and now no longer depend on that.
 
 ### Fixed
-
-- `Count@1` with `targetValueWriteMode: Merge` fails the node with a `PipelineConfigurationException` naming the node
-  path and `targetPath`, before anything is written; before, the data context refused the number without the node
-  path, and with `documentMode: Replace` only after it had cleared the document. `targetPath: $` with `Merge`, which
-  replaced the document with the number, fails the same way. Append and Prepend onto an explicit
-  `null` target are now pinned by a test (a new one-item array). Details: `docs/nodes.md`.
 
 - **AB#10705** — Pipeline schema generation no longer hangs or loses descriptions when two schema registries generate
   at the same time (parallel tests, several adapters in one process). NJsonSchema's XML docs reading
