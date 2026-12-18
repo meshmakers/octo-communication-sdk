@@ -163,6 +163,7 @@ public class AdapterBuilder
                     : $"adapter_{startupOptions.AdapterRtId}";
                 configureDistributionEventHub?.Invoke(c);
             });
+            services.AddMessageEndpointMonitoring();
 
             // AB#5303 item 2. This was ServicePointManager.ServerCertificateValidationCallback,
             // which SocketsHttpHandler has ignored since .NET Core: the switch was inert, verified on
