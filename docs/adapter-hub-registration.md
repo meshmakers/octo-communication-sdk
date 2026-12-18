@@ -58,6 +58,36 @@ good hide an unreachable adapter forever. The outage clock also keeps running ac
 stop — a restart that never comes back from `PreUpdateTenantAsync` is exactly what the timeout is
 for.
 
+## Registered, but no messages arrive
+
+The registration says nothing about the message broker. An adapter whose receive endpoints are down stays
+registered, connected and `Online` at the controller, while no cron trigger and no execute-pipeline command
+arrives. `MessageEndpointMonitor` (wired by `AddMessageEndpointMonitoring()` in both builders, for dedicated
+adapters and pool members) covers that half:
+
+- It observes the bus and samples `IBusControl.CheckHealth()` every 5 s from the requested start of the bus
+  until its stop. An adapter that never starts its bus is not judged.
+- After 30 s without all endpoints receiving it logs **one** Error, `Adapter does not receive messages: {Reason}`,
+  with the names of the endpoints, and one Info (`Adapter receives messages again after {Duration}`) at the end.
+  Alerts match the Error text: keep it stable.
+- The health check `AdapterMessageEndpoints` is tagged `ready` and reports **Degraded**.
+
+⚠️ **The event hub's own check `EventHubEndpoints` is not enough.** It lists endpoints that gave up. A bus that is
+stopped and started again while the broker is unreachable (`AdapterExecutionService` retries a failed startup
+exactly that way) skips its endpoints without such a report, and the second start returns successfully.
+
+🔴 **Degraded, never Unhealthy.** `/healthz/ready` keeps answering 200 (its body says `Degraded`). With 503, every
+adapter rollout during a broker outage would fail and be rolled back, because the deployment waits for Ready, and
+the HTTP triggers, which need no broker, would lose their Service endpoint.
+
+🔴 **The monitor never stops the process.** The event hub reconnects the endpoints in the running process; a restart
+on a broker outage would hit every adapter at once and end running pipelines.
+
+A non-web adapter has no HTTP probe: there the state is visible in the log only, and the health file keeps
+following the controller connection, because its probes may be liveness probes.
+
+Tests: `Sdk.Common.Tests/Adapters/MessageEndpointMonitorTests`.
+
 ## Registration retry on the (re)connect path
 
 `AdapterExecutionService.RegisterAtHubAsync` retries the register invoke `RegistrationMaxAttempts`

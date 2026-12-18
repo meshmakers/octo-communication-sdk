@@ -140,6 +140,7 @@ public class WebAdapterBuilder
 
             configureDistributionEventHub?.Invoke(c);
         });
+        builder.Services.AddMessageEndpointMonitoring();
 
         builder.Services.AddOptions<AdapterHubClientOptions>()
             .Configure<IOptions<AdapterOptions>>((options, socketOptions) =>

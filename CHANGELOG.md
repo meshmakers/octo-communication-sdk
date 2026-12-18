@@ -7,6 +7,11 @@ collect under `Unreleased` until the next communication release train.
 
 ### Added
 
+- An adapter that does not receive messages from the broker no longer looks healthy (AB#11052): the new health check
+  `AdapterMessageEndpoints` (tag `ready`) reports Degraded with the endpoints that are down, and the log has one Error
+  `Adapter does not receive messages: ...` per outage and one Info when it is over. `/healthz/ready` still answers 200
+  and nothing restarts the adapter. Details: `docs/adapter-hub-registration.md`.
+
 - New transformation node `Count@1` (AB#9944, Feature AB#5953): writes the number of items of the array at `path`
   to `targetPath` as an integer. An empty array, a missing path and a null value give 0; an object or primitive
   fails the node naming its path. The schema requires a `targetPath` that is not blank and rejects unknown
