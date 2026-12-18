@@ -12,6 +12,14 @@ collect under `Unreleased` until the next communication release train.
   `Adapter does not receive messages: ...` per outage and one Info when it is over. `/healthz/ready` still answers 200
   and nothing restarts the adapter. Details: `docs/adapter-hub-registration.md`.
 
+- Offline start of a dedicated adapter (AB#11572): `Adapter:OfflineStartEnabled` (default off) with
+  `Adapter:OfflineConfigurationFilePath` stores the last applied configuration (owner-only file, clear text) and
+  starts the pipelines from it while the communication controller, identity or name service cannot be reached. The
+  first registration afterwards updates the running pipelines instead of restarting them, a reconnect applies the
+  returned configuration, the first token is taken in the background, the datastore name check tries once and only
+  warns, and execution reports are sent from a background queue. With the switch off nothing changes. Details:
+  `docs/adapter-hub-registration.md`.
+
 - New transformation node `Count@1` (AB#9944, Feature AB#5953): writes the number of items of the array at `path`
   to `targetPath` as an integer. An empty array, a missing path and a null value give 0; an object or primitive
   fails the node naming its path. The schema requires a `targetPath` that is not blank and rejects unknown

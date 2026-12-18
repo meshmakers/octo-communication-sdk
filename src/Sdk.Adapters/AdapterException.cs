@@ -25,6 +25,13 @@ public class AdapterException : Exception
         return new AdapterException("Adapter RtId or Adapter CkTypeId not set");
     }
 
+    internal static Exception OfflineConfigurationFilePathNotSet()
+    {
+        return new AdapterException(
+            "Adapter:OfflineStartEnabled is on, but Adapter:OfflineConfigurationFilePath is not set. Set it to a file " +
+            "on storage that survives a restart of the container.");
+    }
+
     /// <summary>
     ///     AB#5303 item 4 — the configured datastore hostnames do not resolve. Naming the
     ///     configuration KEY alongside the value is the point: the lease-time failure this replaces

@@ -287,4 +287,32 @@ public class AdapterOptions
     ///     on its own — so a short controller rollout never costs a restart. Defaults to 15 minutes.
     /// </summary>
     public TimeSpan HubRegistrationRecoveryTimeout { get; set; } = TimeSpan.FromMinutes(15);
+
+    /// <summary>
+    ///     Lets a dedicated adapter start without the communication controller: it stores the last configuration it
+    ///     applied in <see cref="OfflineConfigurationFilePath" />, starts its pipelines from that file and connects in the
+    ///     background; the first registration applies only the differences. Defaults to false. Environment variable
+    ///     <c>OCTO_ADAPTER__OFFLINESTARTENABLED</c>. Ignored on a pool member.
+    /// </summary>
+    /// <remarks>
+    ///     <para>
+    ///         <b>The stored file can hold secrets in clear text</b>: the controller delivers the pipeline configurations
+    ///         with their credentials, and the file keeps them as they arrived. It is readable and writable by the owner
+    ///         only and is not encrypted, so it does not protect against a copy of the volume or a stolen device.
+    ///     </para>
+    ///     <para>
+    ///         An adapter meant to run offline also switches off <see cref="HubReadinessProbeEnabled" /> (otherwise it
+    ///         turns not ready while the controller is away) and <see cref="HubRegistrationRecoveryEnabled" /> (otherwise
+    ///         it restarts itself once after a long outage). This option does not change either of them.
+    ///     </para>
+    /// </remarks>
+    public bool OfflineStartEnabled { get; set; }
+
+    /// <summary>
+    ///     File that keeps the last applied configuration for <see cref="OfflineStartEnabled" />. Required when that option
+    ///     is on, and it has to lie on storage that survives a restart of the container. Environment variable
+    ///     <c>OCTO_ADAPTER__OFFLINECONFIGURATIONFILEPATH</c>. It can hold secrets in clear text, see
+    ///     <see cref="OfflineStartEnabled" />.
+    /// </summary>
+    public string? OfflineConfigurationFilePath { get; set; }
 }

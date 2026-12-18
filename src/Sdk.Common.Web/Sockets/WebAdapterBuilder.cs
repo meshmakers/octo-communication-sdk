@@ -177,6 +177,9 @@ public class WebAdapterBuilder
         // stays invisible until the first lease; this makes it a startup failure that names the key.
         builder.Services.AddHostedService<DatastoreHostPreflight>();
 
+        // Read by the preflight above, the token service below and the adapter execution service.
+        builder.Services.AddAdapterConfigurationStore(startupOptions, isPoolMember);
+
         builder.Services
             .AddSingleton<IConfigureOptions<AuthenticatorOptions>, ConfigureAdapterAuthenticatorOptions>();
         builder.Services.AddSingleton<IAuthenticatorClient, AuthenticatorClient>();
@@ -218,7 +221,7 @@ public class WebAdapterBuilder
             builder.Services.AddSingleton<IAdapterHubCallbackService>(provider =>
                 provider.GetRequiredService<AdapterHubCallbackService>());
             builder.Services.AddSingleton<IAdapterHubClient, AdapterHubClient>();
-            builder.Services.AddSingleton<IPipelineExecutionReporter, AdapterPipelineExecutionReporter>();
+            builder.Services.AddAdapterExecutionReporter(startupOptions);
             // AB#5231: this process has a controller connection, so a pipeline data event to a
             // pipeline on another workload can wake that workload before it is published.
             builder.Services.AddSingleton<IPipelineDataEventTargetWaker, HubPipelineDataEventTargetWaker>();

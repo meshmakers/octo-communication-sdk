@@ -25,6 +25,13 @@ public class AdapterExecutionService : IAdapterHubCallbacks
     private readonly IPipelineSchemaGenerator? _pipelineSchemaGenerator;
     private readonly IPipelineRegistryService _pipelineRegistryService;
     private readonly IAdapterHubRegistrationState _registrationState;
+
+    // Present only when the offline start is switched on; null keeps every path below as it is without that option.
+    private readonly IAdapterConfigurationStore? _configurationStore;
+
+    // True while the adapter implementation is started. Written under the configuration update lock (except by a stop
+    // that gave up waiting for it) and read only when the offline start is switched on.
+    private volatile bool _isAdapterStarted;
     private readonly SemaphoreSlim _configurationUpdateLock = new(1, 1);
 
     // Captured once per process. Used on fresh startup to tell the controller which of this
@@ -48,6 +55,10 @@ public class AdapterExecutionService : IAdapterHubCallbacks
     /// callers keep compiling; the DI container supplies the shared singleton the readiness check and
     /// the recovery watchdog read.
     /// </param>
+    /// <param name="configurationStore">
+    /// Keeps the last applied configuration for a start without the communication controller. The adapter
+    /// builders register it only when <see cref="AdapterOptions.OfflineStartEnabled"/> is on.
+    /// </param>
     public AdapterExecutionService(IAdapterHubClient adapterHubClient,
         IOptions<AdapterOptions> adapterOptions, IAdapterService adapterService,
         IAdapterHubCallbackService adapterHubCallbackService,
@@ -57,7 +68,8 @@ public class AdapterExecutionService : IAdapterHubCallbacks
         IPipelineExecutionReporter? executionReporter = null,
         INodeSchemaRegistry? nodeSchemaRegistry = null,
         IPipelineSchemaGenerator? pipelineSchemaGenerator = null,
-        IAdapterHubRegistrationState? registrationState = null)
+        IAdapterHubRegistrationState? registrationState = null,
+        IAdapterConfigurationStore? configurationStore = null)
     {
         _adapterService = adapterService;
         _hubClient = adapterHubClient;
@@ -67,6 +79,7 @@ public class AdapterExecutionService : IAdapterHubCallbacks
         _nodeSchemaRegistry = nodeSchemaRegistry;
         _pipelineSchemaGenerator = pipelineSchemaGenerator;
         _registrationState = registrationState ?? new AdapterHubRegistrationState();
+        _configurationStore = configurationStore;
 
         // AdapterLifetimeManagement is used to stop the adapter from an external source
         // it only needs to be created via DI container and is then accessed from the outside
@@ -184,6 +197,11 @@ public class AdapterExecutionService : IAdapterHubCallbacks
     /// block the restart sequence (AB#4876).
     /// </summary>
     internal TimeSpan HubInvokeTimeout { get; set; } = TimeSpan.FromSeconds(30);
+
+    /// <summary>
+    /// Bounds how long a stop waits for the execution reports that are still queued (offline start only).
+    /// </summary>
+    internal TimeSpan ReportDrainTimeout { get; set; } = TimeSpan.FromSeconds(5);
 
     /// <summary>
     /// Bounds the register invoke of the (re)connect path. Observed live (AB#4968): the invoke
@@ -337,6 +355,8 @@ public class AdapterExecutionService : IAdapterHubCallbacks
                 "Selective pipeline update completed for tenant {TenantId} in {ElapsedMs}ms, success={Success}",
                 tenantId, stepStopwatch.ElapsedMilliseconds, startupSuccess);
 
+            await StoreConfigurationAsync(adapterConfiguration);
+
             var rtEntityId = GetAdapterRtEntityId();
             await _hubClient.SendDeploymentUpdateResultAsync(rtEntityId,
                 new DeploymentResult { IsSuccess = startupSuccess, ErrorMessages = deploymentErrorMessages });
@@ -368,6 +388,118 @@ public class AdapterExecutionService : IAdapterHubCallbacks
             {
                 _logger.Error(ex, "Failed to send deployment error result for tenant {TenantId}", tenantId);
             }
+        }
+    }
+
+    /// <summary>
+    /// Stores the configuration the adapter runs with now, if the offline start is switched on. A failure leaves the
+    /// configuration stored before and never fails the deployment.
+    /// </summary>
+    private async Task StoreConfigurationAsync(AdapterConfigurationDto adapterConfiguration)
+    {
+        if (_configurationStore == null)
+        {
+            return;
+        }
+
+        try
+        {
+            await _configurationStore.SaveAsync(adapterConfiguration, CancellationToken.None);
+        }
+        catch (Exception e)
+        {
+            _logger.Error(e,
+                "The applied adapter configuration could not be stored; a start without the communication controller uses the configuration stored before");
+        }
+    }
+
+    /// <summary>
+    /// Starts the adapter from the stored configuration before the hub is contacted, if the offline start is switched
+    /// on and there is one. Afterwards the registration applies only the differences. A failed start leaves the adapter
+    /// stopped, so the registration starts it like an adapter without a stored configuration.
+    /// </summary>
+    private async Task StartFromStoredConfigurationAsync(CancellationToken cancellationToken)
+    {
+        var tenantId = _adapterOptions.Value.DedicatedTenantId;
+        if (_configurationStore == null || string.IsNullOrWhiteSpace(tenantId))
+        {
+            return;
+        }
+
+        var configuration = await _configurationStore.LoadAsync(cancellationToken);
+        if (configuration == null)
+        {
+            return;
+        }
+
+        if (!await _configurationUpdateLock.WaitAsync(ConfigurationUpdateLockTimeout, cancellationToken))
+        {
+            _logger.Warn(
+                "Timed out after {Timeout} waiting for the configuration update lock, the adapter starts after its registration",
+                ConfigurationUpdateLockTimeout);
+            return;
+        }
+
+        try
+        {
+            if (_isAdapterStarted)
+            {
+                return;
+            }
+
+            _logger.Info("Starting the adapter with {PipelineCount} pipeline(s) from the stored configuration",
+                configuration.Pipelines.Count);
+            List<DeploymentUpdateErrorMessageDto> errorMessages = [];
+            await _adapterService.StartupAsync(
+                new AdapterStartup { TenantId = tenantId, Configuration = configuration }, errorMessages,
+                cancellationToken);
+            _isAdapterStarted = true;
+
+            // Without the message: it can quote the pipeline definition. The registration tries these pipelines again
+            // and reports the failure to the controller.
+            foreach (var error in errorMessages)
+            {
+                _logger.Error("Pipeline {PipelineRtEntityId} did not start from the stored configuration: {ErrorCategory}",
+                    error.PipelineRtEntityId, error.ErrorCategory);
+            }
+
+            _logger.Info("Adapter started from the stored configuration, {FailedCount} pipeline(s) failed",
+                errorMessages.Count);
+        }
+        catch (Exception e) when (!cancellationToken.IsCancellationRequested)
+        {
+            _logger.Error(e,
+                "Starting the adapter from the stored configuration failed, it starts after its registration");
+            await StopAfterFailedStartAsync(tenantId, cancellationToken);
+        }
+        finally
+        {
+            _configurationUpdateLock.Release();
+        }
+    }
+
+    private async Task StopAfterFailedStartAsync(string tenantId, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await ShutdownAdapterBoundedAsync(tenantId, cancellationToken);
+        }
+        catch (Exception e)
+        {
+            _logger.Warn(e, "Shutdown of the adapter after its failed start failed");
+        }
+    }
+
+    /// <summary>
+    /// Forgets a parked configuration push. Called right before a register invoke whose return value is applied: what
+    /// the controller pushed earlier is older than that value and must not be applied after it. A push that arrives
+    /// from then on is parked again and applied after the return value.
+    /// </summary>
+    private void DiscardPendingConfigurationUpdate()
+    {
+        lock (_pendingConfigurationGate)
+        {
+            _pendingConfigurationUpdate = null;
         }
     }
 
@@ -429,6 +561,11 @@ public class AdapterExecutionService : IAdapterHubCallbacks
                         {
                             cancellationToken.ThrowIfCancellationRequested();
                             await WaitForHubConnectionAsync(cancellationToken);
+
+                            if (_configurationStore != null)
+                            {
+                                DiscardPendingConfigurationUpdate();
+                            }
 
                             _logger.Info("Registering at adapter hub (attempt {Attempt}/{MaxAttempts})",
                                 attempt, RegistrationMaxAttempts);
@@ -496,22 +633,36 @@ public class AdapterExecutionService : IAdapterHubCallbacks
                             throw new TimeoutException(
                                 $"Timed out after {ConfigurationUpdateLockTimeout} waiting for the configuration update lock before initial adapter startup");
                         }
-                        bool success;
+                        var success = false;
                         try
                         {
                             var configuration = await RegisterAtHubAsync();
 
-                            // Ensure that the adapter is shutdown before starting it up again
-                            // to stop e.g. trigger nodes that are still running
-                            _logger.Info("Ensure shutdown adapter before startup.");
-                            await ShutdownAdapterBoundedAsync(tenantId, cancellationToken);
-                            _logger.Info("Shutdown adapter before startup done.");
+                            // The adapter already runs, started from the stored configuration or by an
+                            // earlier pass of the start loop: unchanged pipelines keep running.
+                            var isRunning = _configurationStore != null && _isAdapterStarted;
+                            if (isRunning)
+                            {
+                                await FlushCkModelCacheAfterReconnectAsync();
+                                await ApplyConfigurationUpdateCoreAsync(tenantId, configuration);
+                            }
+                            else
+                            {
+                                // Ensure that the adapter is shutdown before starting it up again
+                                // to stop e.g. trigger nodes that are still running
+                                _logger.Info("Ensure shutdown adapter before startup.");
+                                await ShutdownAdapterBoundedAsync(tenantId, cancellationToken);
+                                _logger.Info("Shutdown adapter before startup done.");
 
-                            _logger.Info("Startup of adapter is executed.");
-                            success = await _adapterService.StartupAsync(
-                                new AdapterStartup { TenantId = tenantId, Configuration = configuration },
-                                deploymentErrorMessages, cancellationToken);
-                            _logger.Info("Startup of adapter done.");
+                                _logger.Info("Startup of adapter is executed.");
+                                success = await _adapterService.StartupAsync(
+                                    new AdapterStartup { TenantId = tenantId, Configuration = configuration },
+                                    deploymentErrorMessages, cancellationToken);
+                                _isAdapterStarted = true;
+                                _logger.Info("Startup of adapter done.");
+
+                                await StoreConfigurationAsync(configuration);
+                            }
 
                             // Fresh process: resolve executions orphaned by the previous process.
                             // Its in-memory tasks were lost on restart, so the controller fails any of
@@ -523,10 +674,15 @@ public class AdapterExecutionService : IAdapterHubCallbacks
                                 await _executionReporter.FailOrphanedExecutionsAsync(_processStartUtc);
                             }
 
-                            _logger.Info("Sending deployment result to adapter hub");
-                            await _hubClient.SendDeploymentUpdateResultAsync(rtEntityId,
-                                new DeploymentResult { IsSuccess = success, ErrorMessages = deploymentErrorMessages });
-                            _logger.Info("Deployment result sent to adapter hub");
+                            // The update of a running adapter has sent its own result.
+                            if (!isRunning)
+                            {
+                                _logger.Info("Sending deployment result to adapter hub");
+                                await _hubClient.SendDeploymentUpdateResultAsync(rtEntityId,
+                                    new DeploymentResult
+                                        { IsSuccess = success, ErrorMessages = deploymentErrorMessages });
+                                _logger.Info("Deployment result sent to adapter hub");
+                            }
 
                             // Apply configuration pushes that were parked while startup held the lock,
                             // AFTER the registration result went out so the controller sees the states
@@ -537,6 +693,10 @@ public class AdapterExecutionService : IAdapterHubCallbacks
                         {
                             _configurationUpdateLock.Release();
                         }
+                    }
+                    else if (_configurationStore != null)
+                    {
+                        await ReconnectAndApplyAsync(RegisterAtHubAsync, cancellationToken);
                     }
                     else
                     {
@@ -639,6 +799,61 @@ public class AdapterExecutionService : IAdapterHubCallbacks
     }
 
     /// <summary>
+    /// Registers again after a connection loss and applies the returned configuration (offline start only). Without it
+    /// the adapter relies on the push that follows a registration, and the controller sends none when no pipeline is
+    /// deployed any more: the adapter would keep running, and keep storing, pipelines that were removed meanwhile.
+    /// </summary>
+    private async Task ReconnectAndApplyAsync(Func<Task<AdapterConfigurationDto>> registerAsync,
+        CancellationToken cancellationToken)
+    {
+        var tenantId = _adapterOptions.Value.DedicatedTenantId;
+        if (string.IsNullOrWhiteSpace(tenantId))
+        {
+            return;
+        }
+
+        // Taken before the register invoke, as on the initial registration: the controller pushes the configuration
+        // from inside that call, and the push has to wait until the returned value is applied.
+        if (!await _configurationUpdateLock.WaitAsync(ConfigurationUpdateLockTimeout, cancellationToken))
+        {
+            throw new TimeoutException(
+                $"Timed out after {ConfigurationUpdateLockTimeout} waiting for the configuration update lock before registering again");
+        }
+
+        try
+        {
+            if (!_isAdapterStarted)
+            {
+                // A stop took the lock first. It also stops the hub client; registering now would start pipelines again.
+                _logger.Info("The adapter was stopped while it reconnected, it does not register again");
+                return;
+            }
+
+            var configuration = await registerAsync();
+
+            await FlushCkModelCacheAfterReconnectAsync();
+
+            // Before the update: it looks the executions up in the pipelines that the update may replace.
+            try
+            {
+                await HandleInterruptedExecutionsAsync().WaitAsync(HubInvokeTimeout, cancellationToken);
+            }
+            catch (TimeoutException)
+            {
+                _logger.Warn("Interrupted executions were not reported within {Timeout}, continuing without them",
+                    HubInvokeTimeout);
+            }
+
+            await ApplyConfigurationUpdateCoreAsync(tenantId, configuration);
+            await DrainPendingConfigurationUpdatesAsync();
+        }
+        finally
+        {
+            _configurationUpdateLock.Release();
+        }
+    }
+
+    /// <summary>
     /// Stops the adapter execution service.
     /// </summary>
     /// <param name="cancellationToken"></param>
@@ -677,6 +892,12 @@ public class AdapterExecutionService : IAdapterHubCallbacks
                 }
             }
 
+            // The pipelines are stopped and the hub connection still exists: the last chance for queued reports.
+            if (_executionReporter is BackgroundPipelineExecutionReporter backgroundReporter)
+            {
+                await backgroundReporter.DrainAsync(ReportDrainTimeout);
+            }
+
             try
             {
                 if (!string.IsNullOrWhiteSpace(_adapterOptions.Value.AdapterRtId))
@@ -708,6 +929,7 @@ public class AdapterExecutionService : IAdapterHubCallbacks
     /// </summary>
     private async Task ShutdownAdapterBoundedAsync(string tenantId, CancellationToken cancellationToken)
     {
+        _isAdapterStarted = false;
         try
         {
             await _adapterService.ShutdownAsync(new AdapterShutdown { TenantId = tenantId }, cancellationToken)
@@ -753,6 +975,8 @@ public class AdapterExecutionService : IAdapterHubCallbacks
             _logger.Error("AdapterRtId is null");
             return;
         }
+
+        await StartFromStoredConfigurationAsync(stoppingToken);
 
         await _hubClient.StartAsync(onReconnectFunc, stoppingToken);
         _logger.Info("Connected to adapter hub");

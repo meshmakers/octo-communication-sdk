@@ -143,3 +143,36 @@ registration state **not registered immediately**, not at the end of `StopAsync`
 take up to `AdapterShutdownTimeout`), so readiness and the watchdog never report "registered" for a
 process the controller has already written off. Test:
 `AdapterExecutionServiceTests.PreUpdateTenantAsync_MarksNotRegisteredBeforeTheShutdownCompletes`.
+
+## Offline start: running without the controller
+
+`Adapter:OfflineStartEnabled` (default off) lets a **dedicated** adapter start without the communication
+controller, the identity service and the name service. It needs `Adapter:OfflineConfigurationFilePath`, a file on
+storage that survives a restart; on a pool member the switch is ignored with a warning. With the switch off none of
+the services below is registered, and every path in `AdapterExecutionService` checks for the store, so the
+behaviour is the one described above.
+
+- **Store** (`IAdapterConfigurationStore`, `FileAdapterConfigurationStore`): after every applied registration and
+  configuration update the configuration is written to a new file, flushed and renamed over the old one, mode `0600`.
+  A failed write keeps the old file and never fails the deployment. A file of another adapter or tenant, a newer
+  format or a corrupt file is not used (one warning, never its content). The file holds the pipeline configurations
+  as the controller delivered them, secrets included, in clear text.
+- **Start**: with a stored configuration, `AdapterExecutionService` starts the adapter from it under the
+  configuration update lock **before** the hub client starts. The first registration later does not shut down and
+  start again: it applies the returned configuration with the selective pipeline update, so unchanged pipelines keep
+  running. Without a stored configuration the first start waits for the registration as before.
+- **Reconnect**: with the switch on, a reconnect applies the configuration the registration returns (instead of
+  relying on the push, which the controller does not send when no pipeline is deployed any more).
+- **Outgoing login**: with a stored configuration, `AdapterAccessTokenService` takes its first token in the
+  background, so an unreachable identity service does not hold the start; the hub connection uses the token once it
+  arrives. Without one it waits as before.
+- **Name check**: `DatastoreHostPreflight` tries each name once. With a stored configuration the check runs in the
+  background and only warns; without one it refuses the start as before.
+- **Execution reports**: `BackgroundPipelineExecutionReporter` queues the reports of a run and sends them in the
+  background, so a run never waits for the hub connection lock (see `docs/trigger-status-reporting.md`).
+
+The adapter registers again by itself when the controller returns: the hub client keeps retrying its start, and the
+registration path above applies the differences. `AdapterHubRecoveryService` stops the host only in a process that
+has registered once; an adapter meant to run offline switches it off (`Adapter:HubRegistrationRecoveryEnabled`) and
+the hub readiness probe (`Adapter:HubReadinessProbeEnabled`), otherwise a long outage costs one restart and turns the
+adapter not ready. Tests: `AdapterOfflineStartTests`.

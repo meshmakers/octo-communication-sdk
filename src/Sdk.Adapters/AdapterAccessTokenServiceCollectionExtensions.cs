@@ -46,7 +46,8 @@ public static class AdapterAccessTokenServiceCollectionExtensions
             isPoolMember
                 ? provider.GetRequiredService<AdapterPoolHubAccessToken>()
                 : provider.GetRequiredService<IServiceClientAccessToken>(),
-            provider.GetRequiredService<IAuthenticatorClient>()));
+            provider.GetRequiredService<IAuthenticatorClient>(),
+            provider.GetService<IAdapterConfigurationStore>()));
         services.AddHostedService(provider => provider.GetRequiredService<AdapterAccessTokenService>());
         return services;
     }

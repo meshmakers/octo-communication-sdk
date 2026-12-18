@@ -212,6 +212,9 @@ public class AdapterBuilder
             // credentials and wait for a lease to discover it.
             services.AddHostedService<DatastoreHostPreflight>();
 
+            // Read by the preflight above, the token service below and the adapter execution service.
+            services.AddAdapterConfigurationStore(startupOptions, isPoolMember);
+
             services.AddSingleton<IConfigureOptions<AuthenticatorOptions>, ConfigureAdapterAuthenticatorOptions>();
             services.AddSingleton<IAuthenticatorClient, AuthenticatorClient>();
             // AB#5865 — on a pool member the own credential goes to the pool hub connection only; see
@@ -240,7 +243,7 @@ public class AdapterBuilder
                 services.AddSingleton<IAdapterHubCallbackService>(provider =>
                     provider.GetRequiredService<AdapterHubCallbackService>());
                 services.AddSingleton<IAdapterHubClient, AdapterHubClient>();
-                services.AddSingleton<IPipelineExecutionReporter, AdapterPipelineExecutionReporter>();
+                services.AddAdapterExecutionReporter(startupOptions);
                 // AB#5231: this process has a controller connection, so a pipeline data event to a
                 // pipeline on another workload can wake that workload before it is published.
                 services.AddSingleton<IPipelineDataEventTargetWaker, HubPipelineDataEventTargetWaker>();
