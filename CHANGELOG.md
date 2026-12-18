@@ -12,6 +12,12 @@ collect under `Unreleased` until the next communication release train.
   `Adapter does not receive messages: ...` per outage and one Info when it is over. `/healthz/ready` still answers 200
   and nothing restarts the adapter. Details: `docs/adapter-hub-registration.md`.
 
+- Durable entries for edge adapters (AB#11572): new nodes `PutDurableEntry@1` and `GetDurableEntry@1` write
+  and read JSON values by key in named areas of a local store that survives a restart of the adapter
+  (`IDurableEntryStore`, one LiteDB file per adapter, `DurableEntryStore:FilePath`). A failed write fails the node; a
+  missing entry reads as `null`. LiteDB 5.0.21 does not guarantee that a commit is flushed to disk. Details:
+  `docs/nodes.md`.
+
 - Offline start of a dedicated adapter (AB#11572): `Adapter:OfflineStartEnabled` (default off) with
   `Adapter:OfflineConfigurationFilePath` stores the last applied configuration (owner-only file, clear text) and
   starts the pipelines from it while the communication controller, identity or name service cannot be reached. The

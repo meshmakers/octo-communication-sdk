@@ -3,6 +3,7 @@ using Meshmakers.Octo.Communication.Contracts.Hubs;
 using Meshmakers.Octo.Sdk.Common.Adapters;
 using Meshmakers.Octo.Sdk.Common.EtlDataPipeline.Configuration;
 using Meshmakers.Octo.Sdk.Common.EtlDataPipeline.Debugger;
+using Meshmakers.Octo.Sdk.Common.EtlDataPipeline.Nodes.DurableEntries;
 using Meshmakers.Octo.Sdk.Common.Services;
 using Meshmakers.Octo.Sdk.ServiceClient;
 using Meshmakers.Octo.Sdk.ServiceClient.AssetRepositoryServices.Tenants;
@@ -86,6 +87,8 @@ public class WebAdapterBuilder
 
         builder.Services.Configure<AdapterOptions>(options =>
             builder.Configuration.GetSection("Adapter").Bind(options));
+        builder.Services.Configure<DurableEntryStoreOptions>(options =>
+            builder.Configuration.GetSection(DurableEntryStoreOptions.SectionName).Bind(options));
 
         var startupOptions = new AdapterOptions();
         builder.Configuration.GetSection("Adapter").Bind(startupOptions);

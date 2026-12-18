@@ -3,6 +3,7 @@ using Meshmakers.Octo.Communication.Contracts.Hubs;
 using Meshmakers.Octo.Sdk.Common.EtlDataPipeline.Configuration;
 using Meshmakers.Octo.Sdk.Common.EtlDataPipeline.Debugger;
 using Meshmakers.Octo.Sdk.Common.EtlDataPipeline.Nodes.Buffering.EdgeBuffer;
+using Meshmakers.Octo.Sdk.Common.EtlDataPipeline.Nodes.DurableEntries;
 using Meshmakers.Octo.Sdk.Common.Services;
 using Meshmakers.Octo.Sdk.ServiceClient;
 using Meshmakers.Octo.Sdk.ServiceClient.AssetRepositoryServices.Tenants;
@@ -133,6 +134,8 @@ public class AdapterBuilder
 
             services.Configure<EdgeDataBufferConfiguration>(options =>
                 b.Configuration.GetSection("EdgeDataBuffer").Bind(options));
+            services.Configure<DurableEntryStoreOptions>(options =>
+                b.Configuration.GetSection(DurableEntryStoreOptions.SectionName).Bind(options));
 
             // Continue with configuration
             services.AddSingleton<AdapterLifetimeManagement>();

@@ -1,5 +1,5 @@
 ---
-description: Built-in node inventory and the behaviour of DateTime, ExecuteCSharp, Logger and Fail nodes.
+description: Built-in node inventory and the behaviour of DateTime, ExecuteCSharp, Logger, Fail and the durable entry nodes.
 applies_to: src/Sdk.Pipeline/EtlDataPipeline/Nodes/**, src/Sdk.Pipeline/EtlDataPipeline/DefaultPipelineLogger.cs
 ---
 
@@ -14,6 +14,7 @@ applies_to: src/Sdk.Pipeline/EtlDataPipeline/Nodes/**, src/Sdk.Pipeline/EtlDataP
   `ExecuteCSharp`, `Logger`, `PrintDebug`, `SumAggregation`
 - **Loads**: `ToPipelineDataEvent@1`, `ToWebhook@1`, `SetPipelineExecutionResult@1`
 - **Buffering**: `Buffer`, `BufferRetrieval`
+- **Durable entries**: `PutDurableEntry@1`, `GetDurableEntry@1`
 
 Domain nodes (entity CRUD, stream data, HTTP, files, PDF, mail, …) live in `octo-mesh-adapter`, not
 here.
@@ -357,3 +358,38 @@ with the usual target options. Files: `Nodes/Transforms/GzipNode.cs`, `GunzipNod
 Tests: `GzipNodeTests` (round trips incl. a 5 MB XML and binary data, interop with the `gzip -9 -n` fixture
 `TestData/Gzip/sample.xml.gz` and `GZipStream`, errors, decompression bomb), `GzipNodeConfigurationTests` (YAML,
 pipeline schema, the verify-before-store pipeline through the orchestrator).
+
+## `PutDurableEntry@1` and `GetDurableEntry@1` keep entries across restarts
+
+The two nodes write and read entries of the adapter's local durable store (`IDurableEntryStore`,
+`Nodes/DurableEntries/`). An entry is a JSON value under a key in a named area; it survives a restart of the
+adapter process. The store belongs to the process, not to a tenant, so it is meant for a dedicated (edge) adapter.
+
+- **Store**: `LiteDbDurableEntryStore`, one LiteDB 5.0.21 file per adapter, one shared `LiteDatabase` opened on
+  first use with `Connection=direct` and no password; an area is a collection, an entry the document
+  `{ _id: key, value: ... }`. The file path comes from the configuration section `DurableEntryStore:FilePath`
+  (`DurableEntryStoreOptions`, bound by `AdapterBuilder` and `WebAdapterBuilder`); the default is
+  `<LocalApplicationData>/.<entry assembly>/durable-entries.db`. `AddDataPipeline()` registers the store as a
+  singleton (`TryAdd`, so a host can replace it).
+- **Writes**: each put is one LiteDB upsert, committed by LiteDB as a transaction of its own. A failed write (file
+  not openable, document above the LiteDB size limit, disposed store) throws to the node and fails the run; it is
+  never logged and swallowed as `LiteDatabaseExtensions.WithTransaction` of the edge buffer does.
+- **Limit**: in LiteDB 5.0.21 a commit is not guaranteed to be flushed to disk (`LiteDB/Engine/Disk/DiskService.cs`
+  lines 167-208 at tag `v5.0.21`, LiteDB issue #2818; fixed only in the 6.0 prereleases). An entry written shortly
+  before a power loss or a crash of the machine may be lost. This is read from the LiteDB source and issue, not
+  measured; the XML documentation of `LiteDbDurableEntryStore` states the same.
+- **`area`**: a letter or underscore, then letters, digits or underscores, at most 60 characters; compared without
+  regard to case. Any other name fails the node with a `PipelineConfigurationException` naming the node path.
+- **`keyPath`**: the key is the string at `keyPath`, or a number there in its JSON text (`42`). A missing value,
+  `null`, an empty or blank string, an object or an array fails the node with a `PipelineExecutionException`
+  naming the node path and `keyPath`.
+- **`PutDurableEntry@1`** stores the value at `path` (default `$`, any JSON value; `null` is stored as an entry
+  holding null) and replaces an entry with the same key. No value at `path` fails the node. The data context is
+  passed on unchanged.
+- **`GetDurableEntry@1`** writes the stored value to `targetPath` with the node's write settings. **A missing entry
+  writes JSON `null`** to `targetPath`, the same as an entry stored as null, so a following `If@1` can branch on it.
+
+Tests: `LiteDbDurableEntryStoreTests` (round trip, a new store instance on the same file reads the entry, upsert,
+missing key, null, areas, failed writes throw, area and key rules, registration), `DurableEntryNodeTests` (put and
+get, missing key, number key, key and value errors, failed write fails the node, node registration). There are no
+crash or power-loss tests of LiteDB; its flush behaviour is documented above from its source.
