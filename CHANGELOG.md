@@ -28,8 +28,9 @@ collect under `Unreleased` until the next communication release train.
   health check `AdapterOfflineReadiness` (tag `ready`) reports pipelines registered and durable store writable. The
   first registration afterwards updates the running pipelines instead of restarting them, a reconnect applies the
   returned configuration, the first token is taken in the background, the name check reads only the broker host,
-  tries once and only warns, and execution reports are sent from a background queue. With the switch off nothing
-  changes. Details: `docs/adapter-hub-registration.md`, `docs/adapter-hub-authentication.md`.
+  tries once and only warns, execution reports are sent from a background queue, and `AdapterEventHubStarter`
+  (an adapter service calls it instead of `IEventHubControl`) starts the message bus in the background, so an
+  unreachable broker does not hold the start. With the switch off nothing changes. Details: `docs/adapter-hub-registration.md`, `docs/adapter-hub-authentication.md`.
 
 - New transformation node `Count@1` (AB#9944, Feature AB#5953): writes the number of items of the array at `path`
   to `targetPath` as an integer. An empty array, a missing path and a null value give 0; an object or primitive

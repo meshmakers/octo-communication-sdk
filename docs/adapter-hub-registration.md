@@ -193,6 +193,11 @@ ignored with a warning. With the switch off none of the services below is regist
   configuration the check runs in the background and only warns; without one it refuses the start as before. The edge
   host packages (`Sdk.Adapters`, `Sdk.Pipeline`, `Sdk.Common.Web`) pull in no MongoDB, CrateDB, runtime engine or
   repository package (`EdgeHostDependencyTests`): an edge adapter reaches central data only through public endpoints.
+- **Message bus**: `AdapterEventHubStarter` (registered by `AdapterBuilder` and `WebAdapterBuilder` with `TryAdd`)
+  starts the bus in the background with the switch on, so an unreachable broker does not hold the start of the
+  pipelines; a failed start is logged and only the bus triggers and nodes are without it until the adapter restarts,
+  and a stop cancels a pending start. With the switch off its start waits for the bus as before. An adapter service
+  calls it instead of `IEventHubControl.StartAsync`/`StopAsync`. Tests: `AdapterEventHubStarterTests`.
 - **Execution reports**: `BackgroundPipelineExecutionReporter` queues the reports of a run and sends them in the
   background, so a run never waits for the hub connection lock (see `docs/trigger-status-reporting.md`).
 
@@ -201,4 +206,7 @@ registration path above applies the differences, without waiting on the dead con
 connection"). `AdapterHubRecoveryService` stops the host only in a process that has registered once; with the switch
 on it and the hub readiness probe are off by default (safe defaults above), otherwise a long outage costs one restart
 and turns the adapter not ready. Tests: `AdapterOfflineStartTests` (store, encryption, the four default combinations,
-readiness, name check, start and reconnect), `EdgeHostDependencyTests`.
+readiness, name check, start and reconnect), `EdgeHostDependencyTests`, and `AdapterOfflineRestartTests`
+(integration, a real `AdapterBuilder` host: with controller, identity and broker unreachable by a name that does not
+resolve, a refused connection and a connection that times out, ready and the first local pipeline call within 5 s;
+with the switch off the adapter waits for its registration).
