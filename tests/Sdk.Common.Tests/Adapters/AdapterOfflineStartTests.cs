@@ -10,6 +10,7 @@ using Meshmakers.Octo.Sdk.ServiceClient.Authentication;
 using Meshmakers.Octo.Sdk.ServiceClient.CommunicationControllerServices;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Diagnostics.HealthChecks;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -570,9 +571,7 @@ public class AdapterOfflineStartTests
                 new AdapterLifetimeManagement(A.Fake<IHostApplicationLifetime>()), Registry, Reporter,
                 configurationStore: store)
             {
-                RegistrationRetryBaseDelay = TimeSpan.FromMilliseconds(1),
-                HubConnectionWaitTimeout = TimeSpan.FromMilliseconds(50),
-                HubConnectionPollInterval = TimeSpan.FromMilliseconds(5)
+                RegistrationRetryBaseDelay = TimeSpan.FromMilliseconds(1)
             };
         }
 
@@ -663,6 +662,283 @@ public class AdapterOfflineStartTests
                 A<List<DeploymentUpdateErrorMessageDto>>._, A<CancellationToken>._))
             .MustHaveHappenedOnceExactly();
         A.CallTo(() => store.SaveAsync(registered, A<CancellationToken>._)).MustHaveHappenedOnceExactly();
+    }
+
+    // ---- Encryption of the stored configuration ----
+
+    private const string KnownSecret = "known-secret-7f3c91a2";
+
+    private static AdapterConfigurationDto ConfigurationWithSecret() =>
+        new(new RtEntityId(AdapterCkTypeId, OctoObjectId.GenerateNewId()), null,
+        [
+            new PipelineConfigurationDto(OctoObjectId.GenerateNewId(),
+                new RtEntityId("System.Communication/Pipeline", OctoObjectId.GenerateNewId()), false,
+                $"transformations:\n  - type: Log@1\n    message: {KnownSecret}",
+                [
+                    new ConfigurationDto(OctoObjectId.GenerateNewId(),
+                        new RtCkId<CkTypeId>("System.Communication/PostgreSqlConfiguration"), "server",
+                        $"{{\"password\":\"{KnownSecret}\"}}")
+                ])
+        ]);
+
+    [Fact]
+    public async Task Encryption_ACopyOfTheFileWithoutTheKeyRevealsNoSecret()
+    {
+        using var directory = new TemporaryDirectory();
+        var options = Options(directory.File("configuration.json"));
+        var configuration = ConfigurationWithSecret();
+
+        await FileStore(options).SaveAsync(configuration, TestContext.Current.CancellationToken);
+
+        var bytes = await File.ReadAllBytesAsync(options.OfflineConfigurationFilePath!,
+            TestContext.Current.CancellationToken);
+        var text = System.Text.Encoding.UTF8.GetString(bytes);
+        // Searched in the raw file, as text and as base64 of the secret at all three alignments.
+        Assert.Equal(0, CountOccurrences(text, KnownSecret));
+        Assert.Equal(0, CountOccurrences(text, "password"));
+        Assert.Equal(0, CountOccurrences(text, "PostgreSqlConfiguration"));
+        foreach (var prefix in new[] { "", "a", "ab" })
+        {
+            var encoded = Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(prefix + KnownSecret));
+            Assert.Equal(0, CountOccurrences(text, encoded[(prefix.Length * 4 / 3 + 4)..^4]));
+        }
+
+        var loaded = await FileStore(options).LoadAsync(TestContext.Current.CancellationToken);
+        Assert.NotNull(loaded);
+        Assert.Equal(KnownSecret, ExtractSecret(loaded));
+    }
+
+    private static int CountOccurrences(string text, string value)
+    {
+        var count = 0;
+        for (var index = text.IndexOf(value, StringComparison.Ordinal);
+             index >= 0;
+             index = text.IndexOf(value, index + 1, StringComparison.Ordinal))
+        {
+            count++;
+        }
+
+        return count;
+    }
+
+    private static string ExtractSecret(AdapterConfigurationDto configuration) =>
+        System.Text.Json.Nodes.JsonNode.Parse(configuration.Pipelines.Single().Configurations.Single()
+            .ConfigurationValue)!["password"]!.GetValue<string>();
+
+    [Fact]
+    public async Task Encryption_AnotherKeyGivesNoConfiguration()
+    {
+        using var directory = new TemporaryDirectory();
+        var options = Options(directory.File("configuration.json"));
+        await FileStore(options).SaveAsync(ConfigurationWithSecret(), TestContext.Current.CancellationToken);
+        var logger = new RecordingLogger<FileAdapterConfigurationStore>();
+
+        await File.WriteAllBytesAsync(options.OfflineConfigurationKeyFilePath!,
+            System.Security.Cryptography.RandomNumberGenerator.GetBytes(FileAdapterConfigurationStore.KeyLength),
+            TestContext.Current.CancellationToken);
+        var loaded = await FileStore(options, logger).LoadAsync(TestContext.Current.CancellationToken);
+
+        Assert.Null(loaded);
+        Assert.Contains(logger.Warnings, w => w.Contains("cannot be decrypted", StringComparison.Ordinal));
+        Assert.DoesNotContain(logger.Entries, e => e.Message.Contains(KnownSecret, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Encryption_AChangedFileGivesNoConfiguration()
+    {
+        using var directory = new TemporaryDirectory();
+        var options = Options(directory.File("configuration.json"));
+        await FileStore(options).SaveAsync(ConfigurationWithSecret(), TestContext.Current.CancellationToken);
+        var envelope = System.Text.Json.Nodes.JsonNode.Parse(
+            await File.ReadAllTextAsync(options.OfflineConfigurationFilePath!, TestContext.Current.CancellationToken))!;
+        var ciphertext = Convert.FromBase64String(envelope["ciphertext"]!.GetValue<string>());
+        ciphertext[0] ^= 0x01;
+        envelope["ciphertext"] = Convert.ToBase64String(ciphertext);
+        await File.WriteAllTextAsync(options.OfflineConfigurationFilePath!, envelope.ToJsonString(),
+            TestContext.Current.CancellationToken);
+
+        Assert.Null(await FileStore(options).LoadAsync(TestContext.Current.CancellationToken));
+    }
+
+    [Fact]
+    public async Task Encryption_AKeyInBase64IsAccepted()
+    {
+        using var directory = new TemporaryDirectory();
+        var options = Options(directory.File("configuration.json"));
+        Directory.CreateDirectory(directory.Path);
+        await File.WriteAllTextAsync(options.OfflineConfigurationKeyFilePath!,
+            Convert.ToBase64String(
+                System.Security.Cryptography.RandomNumberGenerator.GetBytes(FileAdapterConfigurationStore.KeyLength))
+            + "\n", TestContext.Current.CancellationToken);
+
+        await FileStore(options).SaveAsync(ConfigurationWithSecret(), TestContext.Current.CancellationToken);
+
+        Assert.NotNull(await FileStore(options).LoadAsync(TestContext.Current.CancellationToken));
+    }
+
+    [Fact]
+    public async Task Encryption_AKeyOfTheWrongLengthRefusesTheWrite()
+    {
+        using var directory = new TemporaryDirectory();
+        var options = Options(directory.File("configuration.json"));
+        Directory.CreateDirectory(directory.Path);
+        await File.WriteAllBytesAsync(options.OfflineConfigurationKeyFilePath!, new byte[16],
+            TestContext.Current.CancellationToken);
+        var store = new FileAdapterConfigurationStore(Microsoft.Extensions.Options.Options.Create(options),
+            NullLogger<FileAdapterConfigurationStore>.Instance);
+
+        var exception = await Assert.ThrowsAsync<AdapterException>(() =>
+            store.SaveAsync(ConfigurationWithSecret(), TestContext.Current.CancellationToken));
+
+        Assert.DoesNotContain(KnownSecret, exception.Message, StringComparison.Ordinal);
+        Assert.False(File.Exists(options.OfflineConfigurationFilePath));
+    }
+
+    [Fact]
+    public async Task Encryption_AClearTextFileOfFormat1IsNotUsed()
+    {
+        using var directory = new TemporaryDirectory();
+        var options = Options(directory.File("configuration.json"));
+        EnsureKey(options);
+        await File.WriteAllTextAsync(options.OfflineConfigurationFilePath!,
+            $"{{\"formatVersion\":1,\"tenantId\":\"{TenantId}\",\"adapterRtId\":\"{options.AdapterRtId}\"," +
+            $"\"adapterCkTypeId\":\"{AdapterCkTypeId}\",\"configuration\":{{\"pipelines\":[]}}}}",
+            TestContext.Current.CancellationToken);
+        var logger = new RecordingLogger<FileAdapterConfigurationStore>();
+
+        var loaded = await FileStore(options, logger).LoadAsync(TestContext.Current.CancellationToken);
+
+        Assert.Null(loaded);
+        Assert.Contains(logger.Warnings, w => w.Contains("clear text", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void SwitchOn_WithoutAKeyFile_RefusesToStart()
+    {
+        var options = Options("/var/lib/adapter/configuration.json");
+        options.OfflineConfigurationKeyFilePath = null;
+
+        var exception = Assert.Throws<AdapterException>(() =>
+            new ServiceCollection().AddAdapterConfigurationStore(options, isPoolMember: false));
+
+        Assert.Contains("OfflineConfigurationKeyFilePath", exception.Message, StringComparison.Ordinal);
+    }
+
+    // ---- Safe defaults of the offline switch ----
+
+    private static AdapterOptions ResolvedOptions(bool offlineStart, bool? readinessProbe, bool? recovery)
+    {
+        var values = new Dictionary<string, string?>
+        {
+            ["Adapter:OfflineStartEnabled"] = offlineStart.ToString()
+        };
+        if (readinessProbe != null)
+        {
+            values[OfflineStartAdapterOptionsDefaults.ReadinessProbeKey] = readinessProbe.ToString();
+        }
+
+        if (recovery != null)
+        {
+            values[OfflineStartAdapterOptionsDefaults.RegistrationRecoveryKey] = recovery.ToString();
+        }
+
+        var configuration = new ConfigurationBuilder().AddInMemoryCollection(values).Build();
+        var startupOptions = Options(offlineStart ? "/var/lib/adapter/configuration.json" : null);
+        var services = new ServiceCollection();
+        services.AddSingleton<IConfiguration>(configuration);
+        services.Configure<AdapterOptions>(o => configuration.GetSection("Adapter").Bind(o));
+        services.AddAdapterConfigurationStore(startupOptions, isPoolMember: false);
+        using var provider = services.BuildServiceProvider();
+        return provider.GetRequiredService<IOptions<AdapterOptions>>().Value;
+    }
+
+    [Fact]
+    public void Defaults_SwitchOff_NothingConfigured_BothStayOn()
+    {
+        var options = ResolvedOptions(offlineStart: false, readinessProbe: null, recovery: null);
+
+        Assert.True(options.HubReadinessProbeEnabled);
+        Assert.True(options.HubRegistrationRecoveryEnabled);
+    }
+
+    [Fact]
+    public void Defaults_SwitchOff_ExplicitValuesWin()
+    {
+        var options = ResolvedOptions(offlineStart: false, readinessProbe: false, recovery: false);
+
+        Assert.False(options.HubReadinessProbeEnabled);
+        Assert.False(options.HubRegistrationRecoveryEnabled);
+    }
+
+    [Fact]
+    public void Defaults_SwitchOn_NothingConfigured_BothAreOff()
+    {
+        var options = ResolvedOptions(offlineStart: true, readinessProbe: null, recovery: null);
+
+        Assert.False(options.HubReadinessProbeEnabled);
+        Assert.False(options.HubRegistrationRecoveryEnabled);
+    }
+
+    [Fact]
+    public void Defaults_SwitchOn_ExplicitValuesWin()
+    {
+        var options = ResolvedOptions(offlineStart: true, readinessProbe: true, recovery: true);
+
+        Assert.True(options.HubReadinessProbeEnabled);
+        Assert.True(options.HubRegistrationRecoveryEnabled);
+    }
+
+    // ---- Readiness of the offline start ----
+
+    [Fact]
+    public async Task Readiness_PipelinesNotStarted_IsNotReady()
+    {
+        var store = A.Fake<Meshmakers.Octo.Sdk.Common.EtlDataPipeline.Nodes.DurableEntries.IDurableEntryStore>();
+        var check = new AdapterOfflineReadinessHealthCheck(() => false, store);
+
+        var result = await check.CheckHealthAsync(new HealthCheckContext(), TestContext.Current.CancellationToken);
+
+        Assert.Equal(HealthStatus.Unhealthy, result.Status);
+        A.CallTo(() => store.CheckWritable()).MustNotHaveHappened();
+    }
+
+    [Fact]
+    public async Task Readiness_StoreNotWritable_IsNotReady()
+    {
+        var store = A.Fake<Meshmakers.Octo.Sdk.Common.EtlDataPipeline.Nodes.DurableEntries.IDurableEntryStore>();
+        A.CallTo(() => store.CheckWritable()).Throws(new IOException("No space left on device"));
+        var check = new AdapterOfflineReadinessHealthCheck(() => true, store);
+
+        var result = await check.CheckHealthAsync(new HealthCheckContext(), TestContext.Current.CancellationToken);
+
+        Assert.Equal(HealthStatus.Unhealthy, result.Status);
+        Assert.Contains("No space left on device", result.Description, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Readiness_PipelinesStartedAndStoreWritable_IsReady()
+    {
+        var store = A.Fake<Meshmakers.Octo.Sdk.Common.EtlDataPipeline.Nodes.DurableEntries.IDurableEntryStore>();
+        var check = new AdapterOfflineReadinessHealthCheck(() => true, store);
+
+        var result = await check.CheckHealthAsync(new HealthCheckContext(), TestContext.Current.CancellationToken);
+
+        Assert.Equal(HealthStatus.Healthy, result.Status);
+        A.CallTo(() => store.CheckWritable()).MustHaveHappenedOnceExactly();
+    }
+
+    [Fact]
+    public void Readiness_SwitchOn_RegistersTheCheckWithTheReadyTag()
+    {
+        var services = new ServiceCollection();
+        services.AddAdapterConfigurationStore(Options("/var/lib/adapter/configuration.json"), isPoolMember: false);
+        using var provider = services.BuildServiceProvider();
+
+        var registration = Assert.Single(
+            provider.GetRequiredService<IOptions<HealthCheckServiceOptions>>().Value.Registrations,
+            r => r.Name == AdapterOfflineReadinessHealthCheck.Name);
+        Assert.Contains("ready", registration.Tags);
+        Assert.DoesNotContain("live", registration.Tags);
     }
 
     private static async Task WaitUntilAsync(Func<bool> condition)
