@@ -178,7 +178,11 @@ ignored with a warning. With the switch off none of the services below is regist
   wins. With the switch off both keep their default true.
 - **Readiness**: the health check `AdapterOfflineReadiness` (tag `ready`, never `live`) is healthy when the
   pipelines are registered (the adapter is started from the stored configuration or after a registration) and the
-  durable entry store can be written (`IDurableEntryStore.CheckWritable`). It does not depend on the controller.
+  durable entry store can be written (`IDurableEntryStore.CheckWritable`). It does not depend on the controller. A failed open
+  of the store (volume not mounted yet, file still locked by the previous process) is tried again on the next check,
+  so readiness recovers without a restart. The check proves the store writable, not persistent: set
+  `DurableEntryStore:FilePath` to a file on a persistent volume, as `Adapter:OfflineConfigurationFilePath`; the default
+  path lies in the container's writable layer and survives only a restart of the process, not of the container.
 - **Start**: with a stored configuration, `AdapterExecutionService` starts the adapter from it under the
   configuration update lock **before** the hub client starts. The first registration later does not shut down and
   start again: it applies the returned configuration with the selective pipeline update, so unchanged pipelines keep
@@ -193,6 +197,11 @@ ignored with a warning. With the switch off none of the services below is regist
   configuration the check runs in the background and only warns; without one it refuses the start as before. The edge
   host packages (`Sdk.Adapters`, `Sdk.Pipeline`, `Sdk.Common.Web`) pull in no MongoDB, CrateDB, runtime engine or
   repository package (`EdgeHostDependencyTests`): an edge adapter reaches central data only through public endpoints.
+- **Message bus**: `AdapterEventHubStarter` (registered by `AdapterBuilder` and `WebAdapterBuilder` with `TryAdd`)
+  starts the bus in the background with the switch on, so an unreachable broker does not hold the start of the
+  pipelines; a failed start is logged and only the bus triggers and nodes are without it until the adapter restarts,
+  and a stop cancels a pending start. With the switch off its start waits for the bus as before. An adapter service
+  calls it instead of `IEventHubControl.StartAsync`/`StopAsync`. Tests: `AdapterEventHubStarterTests`.
 - **Execution reports**: `BackgroundPipelineExecutionReporter` queues the reports of a run and sends them in the
   background, so a run never waits for the hub connection lock (see `docs/trigger-status-reporting.md`).
 
@@ -201,4 +210,7 @@ registration path above applies the differences, without waiting on the dead con
 connection"). `AdapterHubRecoveryService` stops the host only in a process that has registered once; with the switch
 on it and the hub readiness probe are off by default (safe defaults above), otherwise a long outage costs one restart
 and turns the adapter not ready. Tests: `AdapterOfflineStartTests` (store, encryption, the four default combinations,
-readiness, name check, start and reconnect), `EdgeHostDependencyTests`.
+readiness, name check, start and reconnect), `EdgeHostDependencyTests`, and `AdapterOfflineRestartTests`
+(integration, a real `AdapterBuilder` host: with controller, identity and broker unreachable by a name that does not
+resolve, a refused connection and a connection that times out, ready and the first local pipeline call within 5 s;
+with the switch off the adapter waits for its registration).

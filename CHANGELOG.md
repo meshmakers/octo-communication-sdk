@@ -17,7 +17,7 @@ collect under `Unreleased` until the next communication release train.
   values by key in named areas of a local store that survives a restart of the adapter (`IDurableEntryStore`, one
   LiteDB file per adapter, `DurableEntryStore:FilePath`). Every write is one transaction, also over several areas,
   followed by a forced checkpoint; a failed write (a full disk included) fails the node; nothing is deleted before it
-  is confirmed. LiteDB 5 does not guarantee that a commit is flushed to disk. One LiteDB version for every package
+  is confirmed. The store is not separated by tenant, so the nodes refuse to run on a pool member. LiteDB 5 does not guarantee that a commit is flushed to disk. One LiteDB version for every package
   (`OctoLiteDbVersion`, build error `OCTO0002` on another). Details: `docs/nodes.md`.
 
 - Offline start of a dedicated adapter (AB#11572): `Adapter:OfflineStartEnabled` (default off) with
@@ -28,8 +28,9 @@ collect under `Unreleased` until the next communication release train.
   health check `AdapterOfflineReadiness` (tag `ready`) reports pipelines registered and durable store writable. The
   first registration afterwards updates the running pipelines instead of restarting them, a reconnect applies the
   returned configuration, the first token is taken in the background, the name check reads only the broker host,
-  tries once and only warns, and execution reports are sent from a background queue. With the switch off nothing
-  changes. Details: `docs/adapter-hub-registration.md`, `docs/adapter-hub-authentication.md`.
+  tries once and only warns, execution reports are sent from a background queue, and `AdapterEventHubStarter`
+  (an adapter service calls it instead of `IEventHubControl`) starts the message bus in the background, so an
+  unreachable broker does not hold the start. With the switch off nothing changes. Details: `docs/adapter-hub-registration.md`, `docs/adapter-hub-authentication.md`.
 
 - HTTP trigger for every ASP.NET Core adapter host (AB#11573): `FromHttpRequest@2` (same name, version and
   properties as in the mesh adapter) with its route table, route middleware and response guard now lives in

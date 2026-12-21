@@ -16,6 +16,8 @@ public sealed class DurableEntryNodeTests(NodeFixture fixture) : IClassFixture<N
 {
     private readonly IPipelineLogger _logger = A.Fake<IPipelineLogger>();
 
+    private readonly IAdapterTenantScope _dedicated = A.Fake<IAdapterTenantScope>();
+
     private readonly string _tempDirectory =
         Path.Combine(Path.GetTempPath(), "DurableEntryNodeTests_" + Guid.NewGuid().ToString("N"));
 
@@ -44,7 +46,7 @@ public sealed class DurableEntryNodeTests(NodeFixture fixture) : IClassFixture<N
     {
         var (dataContext, nodeContext) = Prepare(json, config, "PutDurableEntry");
         var next = A.Fake<NodeDelegate>();
-        await new PutDurableEntryNode(next, Store).ProcessObjectAsync(dataContext, nodeContext);
+        await new PutDurableEntryNode(next, Store, _dedicated).ProcessObjectAsync(dataContext, nodeContext);
         A.CallTo(() => next.Invoke(dataContext, nodeContext)).MustHaveHappenedOnceExactly();
         return dataContext;
     }
@@ -53,7 +55,7 @@ public sealed class DurableEntryNodeTests(NodeFixture fixture) : IClassFixture<N
     {
         var (dataContext, nodeContext) = Prepare(json, config, "GetDurableEntry");
         var next = A.Fake<NodeDelegate>();
-        await new GetDurableEntryNode(next, Store).ProcessObjectAsync(dataContext, nodeContext);
+        await new GetDurableEntryNode(next, Store, _dedicated).ProcessObjectAsync(dataContext, nodeContext);
         A.CallTo(() => next.Invoke(dataContext, nodeContext)).MustHaveHappenedOnceExactly();
         return dataContext;
     }
@@ -108,7 +110,7 @@ public sealed class DurableEntryNodeTests(NodeFixture fixture) : IClassFixture<N
         var next = A.Fake<NodeDelegate>();
 
         var exception = await Assert.ThrowsAsync<PipelineExecutionException>(() =>
-            new PutDurableEntryNode(next, Store).ProcessObjectAsync(dataContext, nodeContext));
+            new PutDurableEntryNode(next, Store, _dedicated).ProcessObjectAsync(dataContext, nodeContext));
 
         Assert.Contains(nodeContext.NodePath.ToString(), exception.Message);
         Assert.Contains("$.id", exception.Message);
@@ -122,7 +124,7 @@ public sealed class DurableEntryNodeTests(NodeFixture fixture) : IClassFixture<N
         var next = A.Fake<NodeDelegate>();
 
         var exception = await Assert.ThrowsAsync<PipelineExecutionException>(() =>
-            new PutDurableEntryNode(next, Store).ProcessObjectAsync(dataContext, nodeContext));
+            new PutDurableEntryNode(next, Store, _dedicated).ProcessObjectAsync(dataContext, nodeContext));
 
         Assert.Contains("$.entry", exception.Message);
         Assert.False(Store.TryGet("entries", "e-1", out _));
@@ -146,7 +148,7 @@ public sealed class DurableEntryNodeTests(NodeFixture fixture) : IClassFixture<N
         var next = A.Fake<NodeDelegate>();
 
         await Assert.ThrowsAsync<PipelineExecutionException>(() =>
-            new GetDurableEntryNode(next, Store).ProcessObjectAsync(dataContext, nodeContext));
+            new GetDurableEntryNode(next, Store, _dedicated).ProcessObjectAsync(dataContext, nodeContext));
         A.CallTo(next).MustNotHaveHappened();
     }
 
@@ -158,7 +160,7 @@ public sealed class DurableEntryNodeTests(NodeFixture fixture) : IClassFixture<N
         var next = A.Fake<NodeDelegate>();
 
         var exception = await Assert.ThrowsAsync<PipelineConfigurationException>(() =>
-            new PutDurableEntryNode(next, Store).ProcessObjectAsync(dataContext, nodeContext));
+            new PutDurableEntryNode(next, Store, _dedicated).ProcessObjectAsync(dataContext, nodeContext));
 
         Assert.Contains(nodeContext.NodePath.ToString(), exception.Message);
         A.CallTo(next).MustNotHaveHappened();
@@ -174,8 +176,53 @@ public sealed class DurableEntryNodeTests(NodeFixture fixture) : IClassFixture<N
         var next = A.Fake<NodeDelegate>();
 
         await Assert.ThrowsAsync<IOException>(() =>
-            new PutDurableEntryNode(next, store).ProcessObjectAsync(dataContext, nodeContext));
+            new PutDurableEntryNode(next, store, _dedicated).ProcessObjectAsync(dataContext, nodeContext));
         A.CallTo(next).MustNotHaveHappened();
+    }
+
+    public static TheoryData<string> DurableNodes => new() { "Put", "Get", "Read", "Confirm" };
+
+    [Theory]
+    [MemberData(nameof(DurableNodes))]
+    public async Task OnAPoolMember_TheNodeRefusesToRun_AndTouchesNoEntry(string node)
+    {
+        // A pool member runs pipelines of several tenants one lease at a time; the store has no tenant in its keys,
+        // so a tenant could otherwise read or confirm the entries of another tenant that uses the same area name.
+        var poolMember = A.Fake<IAdapterTenantScope>();
+        A.CallTo(() => poolMember.IsPoolMember).Returns(true);
+        A.CallTo(() => poolMember.HasTenant).Returns(true);
+        A.CallTo(() => poolMember.TenantId).Returns("tenant-b");
+        var store = A.Fake<IDurableEntryStore>();
+        var next = A.Fake<NodeDelegate>();
+        const string json = """{ "id": "e-1", "entry": 1 }""";
+
+        var (dataContext, nodeContext, run) = node switch
+        {
+            "Put" => Make(PutConfig("outbox"), "PutDurableEntry",
+                (d, c) => new PutDurableEntryNode(next, store, poolMember).ProcessObjectAsync(d, c)),
+            "Get" => Make(GetConfig("outbox"), "GetDurableEntry",
+                (d, c) => new GetDurableEntryNode(next, store, poolMember).ProcessObjectAsync(d, c)),
+            "Read" => Make(new ReadDurableEntriesNodeConfiguration { Area = "outbox", TargetPath = "$.pending" },
+                "ReadDurableEntries",
+                (d, c) => new ReadDurableEntriesNode(next, store, poolMember).ProcessObjectAsync(d, c)),
+            _ => Make(new ConfirmDurableEntryNodeConfiguration { Area = "outbox", KeyPath = "$.id" },
+                "ConfirmDurableEntry",
+                (d, c) => new ConfirmDurableEntryNode(next, store, poolMember).ProcessObjectAsync(d, c))
+        };
+
+        var exception = await Assert.ThrowsAsync<PipelineConfigurationException>(() => run(dataContext, nodeContext));
+
+        Assert.Contains("dedicated adapter", exception.Message);
+        Assert.Contains(nodeContext.NodePath.ToString(), exception.Message);
+        Assert.Empty(Fake.GetCalls(store));
+        A.CallTo(next).MustNotHaveHappened();
+
+        (IDataContext, INodeContext, Func<IDataContext, INodeContext, Task>) Make(NodeConfiguration config,
+            string name, Func<IDataContext, INodeContext, Task> body)
+        {
+            var (d, c) = Prepare(json, config, name);
+            return (d, c, body);
+        }
     }
 
     [Fact]
@@ -210,7 +257,7 @@ public sealed class DurableEntryNodeTests(NodeFixture fixture) : IClassFixture<N
     {
         var (dataContext, nodeContext) = Prepare(json, config, "ReadDurableEntries");
         var next = A.Fake<NodeDelegate>();
-        await new ReadDurableEntriesNode(next, Store).ProcessObjectAsync(dataContext, nodeContext);
+        await new ReadDurableEntriesNode(next, Store, _dedicated).ProcessObjectAsync(dataContext, nodeContext);
         A.CallTo(() => next.Invoke(dataContext, nodeContext)).MustHaveHappenedOnceExactly();
         return dataContext;
     }
@@ -219,7 +266,7 @@ public sealed class DurableEntryNodeTests(NodeFixture fixture) : IClassFixture<N
     {
         var (dataContext, nodeContext) = Prepare(json, config, "ConfirmDurableEntry");
         var next = A.Fake<NodeDelegate>();
-        await new ConfirmDurableEntryNode(next, Store).ProcessObjectAsync(dataContext, nodeContext);
+        await new ConfirmDurableEntryNode(next, Store, _dedicated).ProcessObjectAsync(dataContext, nodeContext);
         A.CallTo(() => next.Invoke(dataContext, nodeContext)).MustHaveHappenedOnceExactly();
     }
 
@@ -259,7 +306,7 @@ public sealed class DurableEntryNodeTests(NodeFixture fixture) : IClassFixture<N
         var next = A.Fake<NodeDelegate>();
 
         var exception = await Assert.ThrowsAsync<PipelineConfigurationException>(() =>
-            new ReadDurableEntriesNode(next, Store).ProcessObjectAsync(dataContext, nodeContext));
+            new ReadDurableEntriesNode(next, Store, _dedicated).ProcessObjectAsync(dataContext, nodeContext));
 
         Assert.Contains("maxCount", exception.Message);
         A.CallTo(next).MustNotHaveHappened();
@@ -281,7 +328,7 @@ public sealed class DurableEntryNodeTests(NodeFixture fixture) : IClassFixture<N
         var next = A.Fake<NodeDelegate>();
 
         await Assert.ThrowsAsync<PipelineExecutionException>(() =>
-            new ConfirmDurableEntryNode(next, Store).ProcessObjectAsync(dataContext, nodeContext));
+            new ConfirmDurableEntryNode(next, Store, _dedicated).ProcessObjectAsync(dataContext, nodeContext));
 
         Assert.Single(Store.Read("outbox", 10));
         A.CallTo(next).MustNotHaveHappened();
@@ -297,7 +344,7 @@ public sealed class DurableEntryNodeTests(NodeFixture fixture) : IClassFixture<N
         var next = A.Fake<NodeDelegate>();
 
         await Assert.ThrowsAsync<IOException>(() =>
-            new ConfirmDurableEntryNode(next, store).ProcessObjectAsync(dataContext, nodeContext));
+            new ConfirmDurableEntryNode(next, store, _dedicated).ProcessObjectAsync(dataContext, nodeContext));
         A.CallTo(next).MustNotHaveHappened();
     }
 }

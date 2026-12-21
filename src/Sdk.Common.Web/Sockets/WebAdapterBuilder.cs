@@ -144,6 +144,8 @@ public class WebAdapterBuilder
             configureDistributionEventHub?.Invoke(c);
         });
         builder.Services.AddMessageEndpointMonitoring();
+        // Starts the bus in the background when the offline start is on; a host may register its own first.
+        builder.Services.TryAddSingleton<AdapterEventHubStarter>();
 
         builder.Services.AddOptions<AdapterHubClientOptions>()
             .Configure<IOptions<AdapterOptions>>((options, socketOptions) =>

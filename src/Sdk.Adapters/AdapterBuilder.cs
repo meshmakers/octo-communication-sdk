@@ -97,7 +97,7 @@ public class AdapterBuilder
         AdapterLifetimeManagement.Instance?.Stop();
     }
 
-    private static IHostBuilder CreateHostBuilder(string[] args,
+    internal static IHostBuilder CreateHostBuilder(string[] args,
         Action<IConfigurationBuilder>? configureConfiguration,
         Action<HostBuilderContext, IServiceCollection> configureServices,
         Action<IDistributionEventHubConfiguration>? configureDistributionEventHub)
@@ -167,6 +167,8 @@ public class AdapterBuilder
                 configureDistributionEventHub?.Invoke(c);
             });
             services.AddMessageEndpointMonitoring();
+            // Starts the bus in the background when the offline start is on; a host may register its own first.
+            services.TryAddSingleton<AdapterEventHubStarter>();
 
             // AB#5303 item 2. This was ServicePointManager.ServerCertificateValidationCallback,
             // which SocketsHttpHandler has ignored since .NET Core: the switch was inert, verified on

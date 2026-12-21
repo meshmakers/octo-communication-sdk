@@ -33,12 +33,14 @@ public record PutDurableEntryNodeConfiguration : PathNodeConfiguration
 /// </summary>
 [NodeConfiguration(typeof(PutDurableEntryNodeConfiguration))]
 // ReSharper disable once ClassNeverInstantiated.Global
-public class PutDurableEntryNode(NodeDelegate next, IDurableEntryStore store) : IPipelineNode
+public class PutDurableEntryNode(NodeDelegate next, IDurableEntryStore store, IAdapterTenantScope tenantScope)
+    : IPipelineNode
 {
     /// <inheritdoc />
     public async Task ProcessObjectAsync(IDataContext dataContext, INodeContext nodeContext)
     {
         var c = nodeContext.GetNodeConfiguration<PutDurableEntryNodeConfiguration>();
+        DurableEntryNodeHelper.EnsureDedicatedAdapter(nodeContext, "PutDurableEntry@1", tenantScope);
         DurableEntryNodeHelper.ValidateArea(nodeContext, "PutDurableEntry@1", c.Area);
         var key = DurableEntryNodeHelper.ReadKey(dataContext, nodeContext, "PutDurableEntry@1", c.KeyPath);
 
@@ -59,6 +61,22 @@ public class PutDurableEntryNode(NodeDelegate next, IDurableEntryStore store) : 
 /// </summary>
 internal static class DurableEntryNodeHelper
 {
+    /// <summary>
+    ///     The durable entry store is one file per process with no tenant in its keys, so it serves only a dedicated
+    ///     adapter. On a pool member, which runs pipelines of several tenants one lease at a time, the nodes refuse to
+    ///     run: tenants would otherwise read and confirm each other's entries.
+    /// </summary>
+    public static void EnsureDedicatedAdapter(INodeContext nodeContext, string nodeName,
+        IAdapterTenantScope tenantScope)
+    {
+        if (tenantScope.IsPoolMember)
+        {
+            throw new PipelineConfigurationException(
+                $"[{nodeContext.NodePath}]: {nodeName} runs only on a dedicated adapter; this adapter is a pool member "
+                + "that serves several tenants, and the durable entry store is not separated by tenant.");
+        }
+    }
+
     public static void ValidateArea(INodeContext nodeContext, string nodeName, string area)
     {
         try
