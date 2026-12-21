@@ -76,3 +76,15 @@ shared holder, scope shape, unconfigured never calls the authenticator in either
 token not re-acquired, refresh-window replacement, failure keeps the previous token, tokenless
 response not published, `StartAsync` acquires before returning in both shapes, and neither secret nor
 token in the **rendered** log output) and `ConfigureAdapterAuthenticatorOptionsTests.cs`.
+
+## Key of the stored configuration (offline start)
+
+An adapter with `Adapter:OfflineStartEnabled` stores its last configuration, which carries the pipeline secrets,
+encrypted with AES-256-GCM (`docs/adapter-hub-registration.md`, "Offline start"). The key is a separate secret:
+`Adapter:OfflineConfigurationKeyFilePath` names a file of exactly 32 random bytes, raw or base64 (for example a
+Kubernetes secret mounted read-only, created with `openssl rand -base64 32`). It is required with the switch; a key
+file that cannot be read or has another length refuses the write and leaves no file behind. Keep the key out of the
+volume that holds the configuration file: a copy of that volume without the key reveals no part of the
+configuration. The key is never logged, and the store logs no content of the configuration.
+
+Tests: `AdapterOfflineStartTests` (`Encryption_*`, `SwitchOn_WithoutAKeyFile_RefusesToStart`).

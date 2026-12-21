@@ -3,6 +3,7 @@ using Meshmakers.Octo.Communication.Contracts.Hubs;
 using Meshmakers.Octo.Sdk.Common.EtlDataPipeline.Configuration;
 using Meshmakers.Octo.Sdk.Common.EtlDataPipeline.Debugger;
 using Meshmakers.Octo.Sdk.Common.EtlDataPipeline.Nodes.Buffering.EdgeBuffer;
+using Meshmakers.Octo.Sdk.Common.EtlDataPipeline.Nodes.DurableEntries;
 using Meshmakers.Octo.Sdk.Common.Services;
 using Meshmakers.Octo.Sdk.ServiceClient;
 using Meshmakers.Octo.Sdk.ServiceClient.AssetRepositoryServices.Tenants;
@@ -96,7 +97,7 @@ public class AdapterBuilder
         AdapterLifetimeManagement.Instance?.Stop();
     }
 
-    private static IHostBuilder CreateHostBuilder(string[] args,
+    internal static IHostBuilder CreateHostBuilder(string[] args,
         Action<IConfigurationBuilder>? configureConfiguration,
         Action<HostBuilderContext, IServiceCollection> configureServices,
         Action<IDistributionEventHubConfiguration>? configureDistributionEventHub)
@@ -133,6 +134,8 @@ public class AdapterBuilder
 
             services.Configure<EdgeDataBufferConfiguration>(options =>
                 b.Configuration.GetSection("EdgeDataBuffer").Bind(options));
+            services.Configure<DurableEntryStoreOptions>(options =>
+                b.Configuration.GetSection(DurableEntryStoreOptions.SectionName).Bind(options));
 
             // Continue with configuration
             services.AddSingleton<AdapterLifetimeManagement>();
@@ -164,6 +167,8 @@ public class AdapterBuilder
                 configureDistributionEventHub?.Invoke(c);
             });
             services.AddMessageEndpointMonitoring();
+            // Starts the bus in the background when the offline start is on; a host may register its own first.
+            services.TryAddSingleton<AdapterEventHubStarter>();
 
             // AB#5303 item 2. This was ServicePointManager.ServerCertificateValidationCallback,
             // which SocketsHttpHandler has ignored since .NET Core: the switch was inert, verified on
@@ -212,6 +217,9 @@ public class AdapterBuilder
             // credentials and wait for a lease to discover it.
             services.AddHostedService<DatastoreHostPreflight>();
 
+            // Read by the preflight above, the token service below and the adapter execution service.
+            services.AddAdapterConfigurationStore(startupOptions, isPoolMember);
+
             services.AddSingleton<IConfigureOptions<AuthenticatorOptions>, ConfigureAdapterAuthenticatorOptions>();
             services.AddSingleton<IAuthenticatorClient, AuthenticatorClient>();
             // AB#5865 — on a pool member the own credential goes to the pool hub connection only; see
@@ -240,7 +248,7 @@ public class AdapterBuilder
                 services.AddSingleton<IAdapterHubCallbackService>(provider =>
                     provider.GetRequiredService<AdapterHubCallbackService>());
                 services.AddSingleton<IAdapterHubClient, AdapterHubClient>();
-                services.AddSingleton<IPipelineExecutionReporter, AdapterPipelineExecutionReporter>();
+                services.AddAdapterExecutionReporter(startupOptions);
                 // AB#5231: this process has a controller connection, so a pipeline data event to a
                 // pipeline on another workload can wake that workload before it is published.
                 services.AddSingleton<IPipelineDataEventTargetWaker, HubPipelineDataEventTargetWaker>();

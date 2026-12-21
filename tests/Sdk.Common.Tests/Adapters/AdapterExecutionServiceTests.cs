@@ -31,8 +31,8 @@ public class AdapterExecutionServiceTests
         _executionReporter = A.Fake<IPipelineExecutionReporter>();
         _registrationState = new AdapterHubRegistrationState();
 
-        // The hub client fake reports no connection by default, which would make the pre-register
-        // connection wait burn its full timeout in every test.
+        // The hub client fake reports no connection by default, which would hand every registration
+        // back to the reconnect loop before it is invoked.
         A.CallTo(() => _hubClient.IsAlive).Returns(true);
 
         var adapterRtId = OctoObjectId.GenerateNewId().ToString();
@@ -57,10 +57,8 @@ public class AdapterExecutionServiceTests
             _executionReporter,
             registrationState: _registrationState);
 
-        // Keep the AB#5409 registration retry from putting real seconds into every test.
+        // Keep the registration retry from putting real seconds into every test.
         _service.RegistrationRetryBaseDelay = TimeSpan.FromMilliseconds(1);
-        _service.HubConnectionWaitTimeout = TimeSpan.FromMilliseconds(50);
-        _service.HubConnectionPollInterval = TimeSpan.FromMilliseconds(5);
     }
 
     private AdapterConfigurationDto CreateTestAdapterConfiguration()
@@ -915,5 +913,116 @@ public class AdapterExecutionServiceTests
             .Then(A.CallTo(() => _pipelineRegistryService.UpdatePipelinesAsync(A<string>._,
                     A<ICollection<PipelineConfigurationDto>>._, A<List<DeploymentUpdateErrorMessageDto>>._))
                 .MustHaveHappenedOnceExactly());
+    }
+
+    // ---- Registration after a controller restart: no wait on a dead connection ----
+
+    private async Task<Func<bool, Task>> RegisteredReconnectFunctionAsync()
+    {
+        Func<bool, Task>? capturedReconnectFunc = null;
+        A.CallTo(() => _hubClient.StartAsync(A<Func<bool, Task>>._, A<CancellationToken>._))
+            .Invokes((Func<bool, Task> func, CancellationToken _) => capturedReconnectFunc = func)
+            .Returns(Task.CompletedTask);
+        A.CallTo(() => _hubClient.RegisterAdapterAsync(A<RtEntityId>._))
+            .Returns(CreateTestAdapterConfiguration());
+        A.CallTo(() => _adapterService.StartupAsync(A<AdapterStartup>._,
+                A<List<DeploymentUpdateErrorMessageDto>>._, A<CancellationToken>._))
+            .Returns(true);
+
+        await _service.StartAsync(CancellationToken.None);
+        Assert.NotNull(capturedReconnectFunc);
+        await capturedReconnectFunc(false);
+        Assert.True(_registrationState.IsRegistered);
+        Fake.ClearRecordedCalls(_hubClient);
+        return capturedReconnectFunc;
+    }
+
+    [Fact]
+    public async Task Reconnect_ConnectionNotActive_IsHandedBackToTheReconnectLoopAtOnce()
+    {
+        var reconnect = await RegisteredReconnectFunctionAsync();
+        A.CallTo(() => _hubClient.IsAlive).Returns(false);
+        // The retry delay must not be what makes this fast.
+        _service.RegistrationRetryBaseDelay = TimeSpan.FromSeconds(30);
+
+        var stopwatch = System.Diagnostics.Stopwatch.StartNew();
+        var exception = await Record.ExceptionAsync(() => reconnect(true));
+        stopwatch.Stop();
+
+        Assert.IsType<AdapterException>(exception);
+        Assert.True(stopwatch.Elapsed < TimeSpan.FromSeconds(1), $"took {stopwatch.Elapsed}");
+        A.CallTo(() => _hubClient.RegisterAdapterAsync(A<RtEntityId>._)).MustNotHaveHappened();
+        Assert.False(_registrationState.IsRegistered);
+    }
+
+    [Fact]
+    public async Task Reconnect_ConnectionDroppedAfterAFailedAttempt_IsNotRetriedInPlace()
+    {
+        var reconnect = await RegisteredReconnectFunctionAsync();
+        _service.RegistrationRetryBaseDelay = TimeSpan.FromSeconds(30);
+        var alive = true;
+        A.CallTo(() => _hubClient.IsAlive).ReturnsLazily(() => alive);
+        var attempts = 0;
+        A.CallTo(() => _hubClient.RegisterAdapterAsync(A<RtEntityId>._))
+            .ReturnsLazily<Task<AdapterConfigurationDto>>(() =>
+            {
+                attempts++;
+                alive = false; // the server closes the connection while the controller starts
+                throw new InvalidOperationException("Tenant not enabled");
+            });
+
+        var stopwatch = System.Diagnostics.Stopwatch.StartNew();
+        var exception = await Record.ExceptionAsync(() => reconnect(true));
+        stopwatch.Stop();
+
+        Assert.IsType<InvalidOperationException>(exception);
+        Assert.Equal(1, attempts);
+        Assert.True(stopwatch.Elapsed < TimeSpan.FromSeconds(1), $"took {stopwatch.Elapsed}");
+    }
+
+    [Fact]
+    public async Task Reconnect_AfterAControllerRestart_ReRegistersWithin10Seconds()
+    {
+        var reconnect = await RegisteredReconnectFunctionAsync();
+        // Production back-off: the default of a fresh service, not the override of this fixture.
+        _service.RegistrationRetryBaseDelay = new AdapterExecutionService(_hubClient, _adapterOptions,
+            _adapterService, _callbackService, new AdapterLifetimeManagement(A.Fake<IHostApplicationLifetime>()),
+            _pipelineRegistryService, _executionReporter).RegistrationRetryBaseDelay;
+
+        // The controller restarts: the connection is alive but the hub refuses the registration twice, then the
+        // connection drops; the reconnect loop opens a new one (at most 4 s later) and the registration succeeds.
+        var alive = true;
+        A.CallTo(() => _hubClient.IsAlive).ReturnsLazily(() => alive);
+        var attempts = 0;
+        A.CallTo(() => _hubClient.RegisterAdapterAsync(A<RtEntityId>._))
+            .ReturnsLazily<Task<AdapterConfigurationDto>>(() =>
+            {
+                attempts++;
+                if (attempts <= 2)
+                {
+                    throw new InvalidOperationException("Tenant not enabled");
+                }
+
+                if (attempts == 3)
+                {
+                    alive = false;
+                    throw new InvalidOperationException(
+                        "The 'InvokeCoreAsync' method cannot be called if the connection is not active");
+                }
+
+                return Task.FromResult(CreateTestAdapterConfiguration());
+            });
+        var reconnectLoopDelay = TimeSpan.FromSeconds(4); // upper bound of the SignalR client's reconnect delay
+
+        var stopwatch = System.Diagnostics.Stopwatch.StartNew();
+        await Assert.ThrowsAnyAsync<Exception>(() => reconnect(true));
+        alive = true; // the reconnect loop started a new connection
+        await reconnect(true);
+        stopwatch.Stop();
+
+        Assert.True(_registrationState.IsRegistered);
+        Assert.Equal(4, attempts);
+        Assert.True(stopwatch.Elapsed + reconnectLoopDelay < TimeSpan.FromSeconds(10),
+            $"registered after {stopwatch.Elapsed} plus at most {reconnectLoopDelay} of the reconnect loop");
     }
 }

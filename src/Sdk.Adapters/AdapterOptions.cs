@@ -287,4 +287,43 @@ public class AdapterOptions
     ///     on its own — so a short controller rollout never costs a restart. Defaults to 15 minutes.
     /// </summary>
     public TimeSpan HubRegistrationRecoveryTimeout { get; set; } = TimeSpan.FromMinutes(15);
+
+    /// <summary>
+    ///     Lets a dedicated adapter start without the communication controller: it stores the last configuration it
+    ///     applied in <see cref="OfflineConfigurationFilePath" />, starts its pipelines from that file and connects in the
+    ///     background; the first registration applies only the differences. Defaults to false. Environment variable
+    ///     <c>OCTO_ADAPTER__OFFLINESTARTENABLED</c>. Ignored on a pool member.
+    /// </summary>
+    /// <remarks>
+    ///     <para>
+    ///         The stored file is encrypted (AES-256-GCM) with the key in <see cref="OfflineConfigurationKeyFilePath" />,
+    ///         because the controller delivers the pipeline configurations with their credentials. A copy of the file
+    ///         without the key reveals none of them. The file is readable and writable by the owner only.
+    ///     </para>
+    ///     <para>
+    ///         <b>Safe defaults</b>: with this option on, <see cref="HubReadinessProbeEnabled" /> and
+    ///         <see cref="HubRegistrationRecoveryEnabled" /> default to false (otherwise the adapter turns not ready while
+    ///         the controller is away, or restarts itself after a long outage); a value configured explicitly still wins.
+    ///         Readiness then means: the pipelines are registered and the durable entry store can be written.
+    ///     </para>
+    ///     <para>
+    ///         In this mode the adapter neither reads nor checks <c>System:DatabaseHost</c>: an edge adapter never touches
+    ///         a central database.
+    ///     </para>
+    /// </remarks>
+    public bool OfflineStartEnabled { get; set; }
+
+    /// <summary>
+    ///     File that keeps the last applied configuration for <see cref="OfflineStartEnabled" />, encrypted. Required when
+    ///     that option is on, and it has to lie on storage that survives a restart of the container. Environment variable
+    ///     <c>OCTO_ADAPTER__OFFLINECONFIGURATIONFILEPATH</c>.
+    /// </summary>
+    public string? OfflineConfigurationFilePath { get; set; }
+
+    /// <summary>
+    ///     Key file for the encryption of <see cref="OfflineConfigurationFilePath" />: exactly 32 random bytes, raw or as
+    ///     base64 text, from a mounted secret (never from the volume that holds the configuration file). Required when
+    ///     <see cref="OfflineStartEnabled" /> is on. Environment variable <c>OCTO_ADAPTER__OFFLINECONFIGURATIONKEYFILEPATH</c>.
+    /// </summary>
+    public string? OfflineConfigurationKeyFilePath { get; set; }
 }

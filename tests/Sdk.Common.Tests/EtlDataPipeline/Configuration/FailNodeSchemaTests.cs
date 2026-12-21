@@ -96,6 +96,6 @@ public class FailNodeSchemaTests
             .Order(StringComparer.Ordinal)
             .ToList();
 
-        Assert.Equal(["Count@1", "Fail@1", "Gunzip@1", "Gzip@1", "Sort@1", "Take@1"], strictNodeTypes);
+        Assert.Equal(["ConfirmDurableEntry@1", "Count@1", "Fail@1", "Gunzip@1", "Gzip@1", "ReadDurableEntries@1", "Sort@1", "Take@1"], strictNodeTypes);
     }
 }

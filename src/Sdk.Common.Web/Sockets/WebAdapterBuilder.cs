@@ -3,6 +3,7 @@ using Meshmakers.Octo.Communication.Contracts.Hubs;
 using Meshmakers.Octo.Sdk.Common.Adapters;
 using Meshmakers.Octo.Sdk.Common.EtlDataPipeline.Configuration;
 using Meshmakers.Octo.Sdk.Common.EtlDataPipeline.Debugger;
+using Meshmakers.Octo.Sdk.Common.EtlDataPipeline.Nodes.DurableEntries;
 using Meshmakers.Octo.Sdk.Common.Services;
 using Meshmakers.Octo.Sdk.ServiceClient;
 using Meshmakers.Octo.Sdk.ServiceClient.AssetRepositoryServices.Tenants;
@@ -86,6 +87,8 @@ public class WebAdapterBuilder
 
         builder.Services.Configure<AdapterOptions>(options =>
             builder.Configuration.GetSection("Adapter").Bind(options));
+        builder.Services.Configure<DurableEntryStoreOptions>(options =>
+            builder.Configuration.GetSection(DurableEntryStoreOptions.SectionName).Bind(options));
 
         var startupOptions = new AdapterOptions();
         builder.Configuration.GetSection("Adapter").Bind(startupOptions);
@@ -141,6 +144,8 @@ public class WebAdapterBuilder
             configureDistributionEventHub?.Invoke(c);
         });
         builder.Services.AddMessageEndpointMonitoring();
+        // Starts the bus in the background when the offline start is on; a host may register its own first.
+        builder.Services.TryAddSingleton<AdapterEventHubStarter>();
 
         builder.Services.AddOptions<AdapterHubClientOptions>()
             .Configure<IOptions<AdapterOptions>>((options, socketOptions) =>
@@ -176,6 +181,9 @@ public class WebAdapterBuilder
         // member never touches MongoDB during startup (it has no tenant), so a wrong datastore host
         // stays invisible until the first lease; this makes it a startup failure that names the key.
         builder.Services.AddHostedService<DatastoreHostPreflight>();
+
+        // Read by the preflight above, the token service below and the adapter execution service.
+        builder.Services.AddAdapterConfigurationStore(startupOptions, isPoolMember);
 
         builder.Services
             .AddSingleton<IConfigureOptions<AuthenticatorOptions>, ConfigureAdapterAuthenticatorOptions>();
@@ -218,7 +226,7 @@ public class WebAdapterBuilder
             builder.Services.AddSingleton<IAdapterHubCallbackService>(provider =>
                 provider.GetRequiredService<AdapterHubCallbackService>());
             builder.Services.AddSingleton<IAdapterHubClient, AdapterHubClient>();
-            builder.Services.AddSingleton<IPipelineExecutionReporter, AdapterPipelineExecutionReporter>();
+            builder.Services.AddAdapterExecutionReporter(startupOptions);
             // AB#5231: this process has a controller connection, so a pipeline data event to a
             // pipeline on another workload can wake that workload before it is published.
             builder.Services.AddSingleton<IPipelineDataEventTargetWaker, HubPipelineDataEventTargetWaker>();

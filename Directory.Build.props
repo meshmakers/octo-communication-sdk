@@ -50,6 +50,11 @@
         <PackageVersion Condition="'$(Configuration)'=='DebugL'">999.0.0</PackageVersion>
         <MeshmakerVersion>4.4.0</MeshmakerVersion>
         <MeshmakerVersion Condition="'$(Configuration)'=='DebugL'">999.0.0</MeshmakerVersion>
+        <!-- The one LiteDB version of every package of this repository. A project that references
+             LiteDB writes Version="$(OctoLiteDbVersion)"; OctoVerifySingleLiteDbVersion below fails the
+             build on any other version, so two storage engines of different versions never meet in
+             one adapter process. -->
+        <OctoLiteDbVersion>5.0.21</OctoLiteDbVersion>
         <RestoreSources Condition="'$(RestoreSources)'==''">https://api.nuget.org/v3/index.json</RestoreSources>
         <RestoreSources Condition="'$(OctoNugetPrivateServer)'!=''">$(OctoNugetPrivateServer)</RestoreSources>
         <RestoreSources Condition="'$(Configuration)'=='DebugL'">$(OctoRepoRootPath)../nuget;$(RestoreSources)</RestoreSources>
@@ -74,5 +79,17 @@
             Condition="'$(OctoVersion)'==''">
         <Error Code="OCTO0001"
                Text="OctoVersion is not set for configuration '$(Configuration)'. Octo lib versions come only from the pipeline (AB#6291); there is no hard-coded release fallback in Directory.Build.props. For local work build with -c DebugL (999.0.0 from ../nuget). For a standalone build pass -p:OctoVersion=X.Y.Z (or X.Y.*), or -p:OctoNugetPrivateServer=&lt;feed&gt; for the main line 0.1.*." />
+    </Target>
+    <!-- One LiteDB version: a LiteDB PackageReference with a version other than $(OctoLiteDbVersion)
+         fails restore and build with OCTO0002. -->
+    <Target Name="OctoVerifySingleLiteDbVersion"
+            BeforeTargets="_IsProjectRestoreSupported;CollectPackageReferences;_CheckForInvalidConfigurationAndPlatform">
+        <ItemGroup>
+            <_OctoForeignLiteDbReference Include="@(PackageReference)"
+                                         Condition="'%(PackageReference.Identity)' == 'LiteDB' And '%(PackageReference.Version)' != '$(OctoLiteDbVersion)'" />
+        </ItemGroup>
+        <Error Condition="'@(_OctoForeignLiteDbReference)' != ''"
+               Code="OCTO0002"
+               Text="$(MSBuildProjectName) references LiteDB @(_OctoForeignLiteDbReference->'%(Version)'), but every package of this repository uses LiteDB $(OctoLiteDbVersion). Write Version=&quot;%24(OctoLiteDbVersion)&quot; on the PackageReference." />
     </Target>
 </Project>

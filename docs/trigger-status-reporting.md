@@ -67,3 +67,15 @@ threw; a work item may also return its own kind). The reporter sends a kind only
 `OutcomeUnknown` of a pipeline method to `METHOD_OUTCOME_UNKNOWN` + `correlationId`. Never put a marker into the error
 message instead. Tests: `AdapterTriggerContextTests` (`*NotAcknowledged*`, `*UnacknowledgedWrite*`), `AdapterPoolClientTests`
 (`*UnacknowledgedWrite*`, `*OutcomeUnknown*`); `FakeWriteConcernFaultException` stands in for the driver exception.
+
+## Reports in the background (offline start only)
+
+A run awaits its start and end reports. A send takes the SignalR connection lock, and a connection attempt holds
+that lock for up to its whole timeout, so while the controller is away a run can wait that long twice. With
+`Adapter:OfflineStartEnabled` on, the adapter builders wrap the reporter in `BackgroundPipelineExecutionReporter`:
+the reports of a run go into a bounded queue (1000) and are sent in order in the background. A full queue gives up
+the oldest status line first, then the oldest start report, and an end report only when nothing else is queued; the
+drops are logged at most every 5 minutes. The calls around a (re)connect (interrupted and orphaned executions) pass
+through. A stop waits up to 5 seconds for the queue; what is left is lost. With the switch off the reporter is
+registered directly, unchanged. Tests: `AdapterOfflineStartTests` (`BackgroundReporter_*`, `SwitchOff_*`) and
+`ExecutionReportDelayTests`.

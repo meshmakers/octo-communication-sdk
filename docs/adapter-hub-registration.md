@@ -91,7 +91,7 @@ Tests: `Sdk.Common.Tests/Adapters/MessageEndpointMonitorTests`.
 ## Registration retry on the (re)connect path
 
 `AdapterExecutionService.RegisterAtHubAsync` retries the register invoke `RegistrationMaxAttempts`
-(3) times with a linear back-off (`RegistrationRetryBaseDelay`, 2 s × attempt), then rethrows so the
+(3) times with a linear back-off (`RegistrationRetryBaseDelay`, 1 s × attempt), then rethrows so the
 SignalR (re)connect loop keeps its own retry (swallowing it made the loop treat a failed
 registration as success and exit). The observed failure is
 `InvokeCoreAsync cannot be called if the connection is not active`: the register invoke races the
@@ -104,12 +104,21 @@ strict `IsConnected` would have to be added to `ISignalRClient` in **octo-sdk** 
 NuGet, so the actual wait for an active connection is the retry: the next attempt runs after the
 back-off, by which time the connection has either finished connecting or is gone for good.
 
+**No wait on a dead connection.** A connection that is *Disconnected* before an attempt, or after a failed
+attempt, is handed back to the SignalR (re)connect loop at once (`AdapterException`, no retry in place): only that
+loop can start a new connection, and it does so 1–4 s later. An earlier version waited up to 30 s per attempt for the
+old connection to come back; after a controller restart or a tenant update, when the server had already dropped the
+connection, three such attempts delayed the registration by 70–100 s. Worst case now: two in-place back-offs (1 s +
+2 s) while the connection is alive, then the loop's delay of at most 4 s.
+
 Failed attempts log at **Error**, not Warn, on purpose: the adapter log carries WARN-level
 `[Audit:DataPermissions.ReadViolation]` noise by the dozen per pipeline run and rotates the startup
 log away within the hour, which is why this was missed twice.
 
 Tests: `Sdk.Common.Tests/Adapters/AdapterExecutionServiceTests` (a reconnect whose first registration
-throws ends registered; all attempts failing marks not-registered and rethrows) and
+throws ends registered; all attempts failing marks not-registered and rethrows; a dead connection is handed back
+at once, also when it drops after a failed attempt; re-registration within 10 s after a controller restart with the
+production back-off) and
 `Sdk.Common.Tests/Adapters/AdapterHubRegistrationReadinessTests` (readiness matrix, recovery timing,
 never-registered guard, and a connection state that cannot be read: it counts as an outage, the
 service keeps sampling and restarts only after the timeout).
@@ -143,3 +152,65 @@ registration state **not registered immediately**, not at the end of `StopAsync`
 take up to `AdapterShutdownTimeout`), so readiness and the watchdog never report "registered" for a
 process the controller has already written off. Test:
 `AdapterExecutionServiceTests.PreUpdateTenantAsync_MarksNotRegisteredBeforeTheShutdownCompletes`.
+
+## Offline start: running without the controller
+
+`Adapter:OfflineStartEnabled` (default off) lets a **dedicated** adapter start without the communication
+controller, the identity service and the name service. It needs `Adapter:OfflineConfigurationFilePath`, a file on
+storage that survives a restart, and `Adapter:OfflineConfigurationKeyFilePath`, the key file of a mounted secret
+(see `docs/adapter-hub-authentication.md`); without either the start is refused. On a pool member the switch is
+ignored with a warning. With the switch off none of the services below is registered, and every path in
+`AdapterExecutionService` checks for the store, so the behaviour is the one described above.
+
+- **Store** (`IAdapterConfigurationStore`, `FileAdapterConfigurationStore`): after every applied registration and
+  configuration update the configuration is written to a new file, flushed and renamed over the old one, mode `0600`.
+  A failed write keeps the old file and never fails the deployment. A file of another adapter or tenant, a newer
+  format or a corrupt file is not used (one warning, never its content).
+- **Encryption**: the file (format 2) is a JSON envelope `{ formatVersion, nonce, tag, ciphertext }`; the
+  configuration, secrets included, is encrypted with AES-256-GCM under the 32-byte key of the key file (raw or
+  base64), with a new random nonce per write. The identity of the adapter (tenant, rtId, CK type) is the associated
+  data, so the file of another adapter does not decrypt. A copy of the file without the key reveals no part of the
+  configuration. The key is read on every load and save: after a rotation the old file no longer decrypts (one
+  warning) and the next registration writes it with the new key. A clear-text file of format 1 (earlier versions) is
+  not used and is replaced by the next registration.
+- **Safe defaults**: with the switch on, `Adapter:HubReadinessProbeEnabled` and `Adapter:HubRegistrationRecoveryEnabled`
+  default to false (`OfflineStartAdapterOptionsDefaults`, a post-configure step); a value configured explicitly still
+  wins. With the switch off both keep their default true.
+- **Readiness**: the health check `AdapterOfflineReadiness` (tag `ready`, never `live`) is healthy when the
+  pipelines are registered (the adapter is started from the stored configuration or after a registration) and the
+  durable entry store can be written (`IDurableEntryStore.CheckWritable`). It does not depend on the controller. A failed open
+  of the store (volume not mounted yet, file still locked by the previous process) is tried again on the next check,
+  so readiness recovers without a restart. The check proves the store writable, not persistent: set
+  `DurableEntryStore:FilePath` to a file on a persistent volume, as `Adapter:OfflineConfigurationFilePath`; the default
+  path lies in the container's writable layer and survives only a restart of the process, not of the container.
+- **Start**: with a stored configuration, `AdapterExecutionService` starts the adapter from it under the
+  configuration update lock **before** the hub client starts. The first registration later does not shut down and
+  start again: it applies the returned configuration with the selective pipeline update, so unchanged pipelines keep
+  running. Without a stored configuration the first start waits for the registration as before.
+- **Reconnect**: with the switch on, a reconnect applies the configuration the registration returns (instead of
+  relying on the push, which the controller does not send when no pipeline is deployed any more).
+- **Outgoing login**: with a stored configuration, `AdapterAccessTokenService` takes its first token in the
+  background, so an unreachable identity service does not hold the start; the hub connection uses the token once it
+  arrives. Without one it waits as before.
+- **Name check**: in edge mode `DatastoreHostPreflight` neither reads nor checks the central database hosts
+  (`System:DatabaseHost`, the stream data host); it checks only `Adapter:BrokerHost`, once. With a stored
+  configuration the check runs in the background and only warns; without one it refuses the start as before. The edge
+  host packages (`Sdk.Adapters`, `Sdk.Pipeline`, `Sdk.Common.Web`) pull in no MongoDB, CrateDB, runtime engine or
+  repository package (`EdgeHostDependencyTests`): an edge adapter reaches central data only through public endpoints.
+- **Message bus**: `AdapterEventHubStarter` (registered by `AdapterBuilder` and `WebAdapterBuilder` with `TryAdd`)
+  starts the bus in the background with the switch on, so an unreachable broker does not hold the start of the
+  pipelines; a failed start is logged and only the bus triggers and nodes are without it until the adapter restarts,
+  and a stop cancels a pending start. With the switch off its start waits for the bus as before. An adapter service
+  calls it instead of `IEventHubControl.StartAsync`/`StopAsync`. Tests: `AdapterEventHubStarterTests`.
+- **Execution reports**: `BackgroundPipelineExecutionReporter` queues the reports of a run and sends them in the
+  background, so a run never waits for the hub connection lock (see `docs/trigger-status-reporting.md`).
+
+The adapter registers again by itself when the controller returns: the hub client keeps retrying its start, and the
+registration path above applies the differences, without waiting on the dead connection (see "No wait on a dead
+connection"). `AdapterHubRecoveryService` stops the host only in a process that has registered once; with the switch
+on it and the hub readiness probe are off by default (safe defaults above), otherwise a long outage costs one restart
+and turns the adapter not ready. Tests: `AdapterOfflineStartTests` (store, encryption, the four default combinations,
+readiness, name check, start and reconnect), `EdgeHostDependencyTests`, and `AdapterOfflineRestartTests`
+(integration, a real `AdapterBuilder` host: with controller, identity and broker unreachable by a name that does not
+resolve, a refused connection and a connection that times out, ready and the first local pipeline call within 5 s;
+with the switch off the adapter waits for its registration).

@@ -72,7 +72,9 @@ public sealed class AdapterAccessTokenService : BackgroundService
     private readonly IAuthenticatorClient _authenticatorClient;
     private readonly ILogger<AdapterAccessTokenService> _logger;
     private readonly AdapterOptions _options;
+    private readonly IAdapterConfigurationStore? _configurationStore;
 
+    private bool _acquireInBackground;
     private DateTime _expiresAtUtc = DateTime.MinValue;
 
     /// <summary>
@@ -82,16 +84,22 @@ public sealed class AdapterAccessTokenService : BackgroundService
     /// <param name="options">The adapter options carrying the client-credentials configuration.</param>
     /// <param name="accessToken">The process-wide access-token holder the SignalR client reads.</param>
     /// <param name="authenticatorClient">The SDK authenticator client running the grant.</param>
+    /// <param name="configurationStore">
+    ///     Present when the adapter may start without the communication controller. With a stored configuration the first
+    ///     token is then acquired in the background, because the identity service can be as unreachable as the controller.
+    /// </param>
     public AdapterAccessTokenService(
         ILogger<AdapterAccessTokenService> logger,
         IOptions<AdapterOptions> options,
         IServiceClientAccessToken accessToken,
-        IAuthenticatorClient authenticatorClient)
+        IAuthenticatorClient authenticatorClient,
+        IAdapterConfigurationStore? configurationStore = null)
     {
         _logger = logger;
         _options = options.Value;
         _accessToken = accessToken;
         _authenticatorClient = authenticatorClient;
+        _configurationStore = configurationStore;
     }
 
     /// <summary>Test seam: the delay between refresh attempts is driven at millisecond speed.</summary>
@@ -114,7 +122,13 @@ public sealed class AdapterAccessTokenService : BackgroundService
             return;
         }
 
-        await EnsureTokenAsync();
+        _acquireInBackground = _configurationStore != null
+                               && await _configurationStore.LoadAsync(cancellationToken) != null;
+        if (!_acquireInBackground)
+        {
+            await EnsureTokenAsync();
+        }
+
         await base.StartAsync(cancellationToken);
     }
 
@@ -126,12 +140,19 @@ public sealed class AdapterAccessTokenService : BackgroundService
             return;
         }
 
+        var isFirstAttemptPending = _acquireInBackground;
         while (!stoppingToken.IsCancellationRequested)
         {
             try
             {
-                await Task.Delay(NextDelay(), stoppingToken);
-                await EnsureTokenAsync();
+                if (!isFirstAttemptPending)
+                {
+                    await Task.Delay(NextDelay(), stoppingToken);
+                }
+
+                isFirstAttemptPending = false;
+                // Offline, a request can hang until its own timeout; a stop does not wait for it.
+                await (_acquireInBackground ? EnsureTokenAsync().WaitAsync(stoppingToken) : EnsureTokenAsync());
             }
             catch (OperationCanceledException)
             {

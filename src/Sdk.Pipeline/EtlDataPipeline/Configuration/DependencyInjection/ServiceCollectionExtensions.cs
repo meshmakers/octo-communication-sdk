@@ -6,6 +6,7 @@ using Meshmakers.Octo.Sdk.Common.EtlDataPipeline.Configuration.Serializer;
 using Meshmakers.Octo.Sdk.Common.EtlDataPipeline.Debugger;
 using Meshmakers.Octo.Sdk.Common.EtlDataPipeline.Nodes.Buffering;
 using Meshmakers.Octo.Sdk.Common.EtlDataPipeline.Nodes.Buffering.EdgeBuffer;
+using Meshmakers.Octo.Sdk.Common.EtlDataPipeline.Nodes.DurableEntries;
 using Meshmakers.Octo.Sdk.Common.EtlDataPipeline.Nodes.Control;
 using Meshmakers.Octo.Sdk.Common.EtlDataPipeline.Nodes.Extracts;
 using Meshmakers.Octo.Sdk.Common.EtlDataPipeline.Nodes.Loads;
@@ -123,6 +124,11 @@ public static class ServiceCollectionExtensions
         services.AddHostedService<BufferSchedulerHostedService>();
         services.AddSingleton<IBufferScheduler, BufferScheduler>();
 
+        // Durable entries of the adapter (one LiteDB file, opened on first use). The host binds
+        // DurableEntryStoreOptions from the "DurableEntryStore" section; without it the default path applies.
+        services.AddOptions<DurableEntryStoreOptions>();
+        services.TryAddSingleton<IDurableEntryStore, LiteDbDurableEntryStore>();
+
         services.AddSingleton<IContextCreatorService, DefaultContextCreatorService>();
         // AB#5231: the send-path wake gate of ToPipelineDataEvent@1. The default asks nobody; an
         // adapter with a controller connection replaces it with the hub-backed waker.
@@ -148,12 +154,16 @@ public static class ServiceCollectionExtensions
         builder.RegisterNode<SetJsonNode>();
         builder.RegisterNode<SetPrimitiveValueNode>();
         builder.RegisterNode<BufferRetrievalNode>();
+        builder.RegisterNode<ReadDurableEntriesNode>();
+        builder.RegisterNode<GetDurableEntryNode>();
 
         // Register extract nodes
         builder.RegisterNode<GetPipelineConfigByWellKnownNameNode>();
 
         // Register load nodes
         builder.RegisterNode<BufferNode>();
+        builder.RegisterNode<PutDurableEntryNode>();
+        builder.RegisterNode<ConfirmDurableEntryNode>();
         builder.RegisterNode<ToPipelineDataEventNode>();
         builder.RegisterNode<SetPipelineExecutionResultNode>();
         builder.RegisterNode<ToWebhookNode>();

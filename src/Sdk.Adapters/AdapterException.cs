@@ -25,6 +25,34 @@ public class AdapterException : Exception
         return new AdapterException("Adapter RtId or Adapter CkTypeId not set");
     }
 
+    internal static Exception HubConnectionNotActive()
+    {
+        return new AdapterException(
+            "The adapter hub connection is not active; the registration is handed back to the reconnect loop.");
+    }
+
+    internal static Exception OfflineConfigurationFilePathNotSet()
+    {
+        return new AdapterException(
+            "Adapter:OfflineStartEnabled is on, but Adapter:OfflineConfigurationFilePath is not set. Set it to a file " +
+            "on storage that survives a restart of the container.");
+    }
+
+    internal static Exception OfflineConfigurationKeyFilePathNotSet()
+    {
+        return new AdapterException(
+            "Adapter:OfflineStartEnabled is on, but Adapter:OfflineConfigurationKeyFilePath is not set. Set it to the " +
+            "key file of a mounted secret (32 random bytes, raw or base64); the stored configuration is encrypted with it.");
+    }
+
+    internal static Exception OfflineConfigurationKeyInvalid(string reason)
+    {
+        // The reason names the file and the problem, never the key content.
+        return new AdapterException(
+            $"The key for the stored adapter configuration cannot be used: {reason}. Adapter:OfflineConfigurationKeyFilePath " +
+            "must name a file with exactly 32 random bytes, raw or base64.");
+    }
+
     /// <summary>
     ///     AB#5303 item 4 — the configured datastore hostnames do not resolve. Naming the
     ///     configuration KEY alongside the value is the point: the lease-time failure this replaces

@@ -6,8 +6,8 @@ using Microsoft.Extensions.Logging;
 namespace Meshmakers.Octo.Sdk.Common.Adapters;
 
 /// <summary>
-///     Refuses to start an adapter whose configured datastore hostnames do not resolve
-///     (AB#5303 item 4).
+///     Refuses to start an adapter whose configured datastore hostnames do not resolve. In edge mode (offline start
+///     on) it checks only the broker host and never reads the database hosts.
 /// </summary>
 /// <remarks>
 ///     <para>
@@ -40,17 +40,34 @@ public class DatastoreHostPreflight : IHostedService
     /// <summary>Configuration keys checked, in the order an operator would read them.</summary>
     private static readonly string[] HostKeys = ["System:DatabaseHost", "Adapter:BrokerHost"];
 
+    /// <summary>
+    ///     Keys checked in edge mode (offline start on): an edge adapter never touches a central database, so neither
+    ///     <c>System:DatabaseHost</c> nor the stream data host is read.
+    /// </summary>
+    private static readonly string[] EdgeHostKeys = ["Adapter:BrokerHost"];
+
     private const string StreamDataHostKey = "Adapter:StreamDataHost";
     private const string StreamDataEnabledKey = "StreamData:Enabled";
 
     private readonly IConfiguration _configuration;
     private readonly ILogger<DatastoreHostPreflight> _logger;
+    private readonly IAdapterConfigurationStore? _configurationStore;
 
     /// <summary>Constructor.</summary>
-    public DatastoreHostPreflight(IConfiguration configuration, ILogger<DatastoreHostPreflight> logger)
+    /// <param name="configuration">The configuration the hosts are read from.</param>
+    /// <param name="logger">Logger.</param>
+    /// <param name="configurationStore">
+    ///     Present when the adapter may start without the communication controller (edge mode). The database hosts are
+    ///     then neither read nor checked, and the broker host is tried once. With a stored configuration the check runs in
+    ///     the background, and a host that does not resolve is a warning: offline, the name service can be as unreachable
+    ///     as the hosts.
+    /// </param>
+    public DatastoreHostPreflight(IConfiguration configuration, ILogger<DatastoreHostPreflight> logger,
+        IAdapterConfigurationStore? configurationStore = null)
     {
         _configuration = configuration;
         _logger = logger;
+        _configurationStore = configurationStore;
     }
 
     /// <summary>Attempts, and the pause between them. A pod can start before CoreDNS answers for it.</summary>
@@ -62,6 +79,9 @@ public class DatastoreHostPreflight : IHostedService
     internal Func<string, CancellationToken, Task> ResolveAsync { get; init; } =
         static async (host, cancellationToken) => await Dns.GetHostEntryAsync(host, cancellationToken);
 
+    /// <summary>The check that runs beside an offline start; completed when there is none.</summary>
+    internal Task BackgroundCheck { get; private set; } = Task.CompletedTask;
+
     /// <inheritdoc />
     public async Task StartAsync(CancellationToken cancellationToken)
     {
@@ -71,11 +91,44 @@ public class DatastoreHostPreflight : IHostedService
             return;
         }
 
+        if (_configurationStore != null && await _configurationStore.LoadAsync(cancellationToken) != null)
+        {
+            BackgroundCheck = Task.Run(() => WarnAboutUnresolvedHostsAsync(targets), CancellationToken.None);
+            return;
+        }
+
+        // With the offline start on, a name is tried once: offline the name service can be as unreachable as the hosts,
+        // and the retries would only delay the start.
+        var attempts = _configurationStore != null ? 1 : Attempts;
+        var unresolved = await FindUnresolvedAsync(targets, attempts, cancellationToken);
+        if (unresolved.Count == 0)
+        {
+            return;
+        }
+
+        throw AdapterException.DatastoreHostsDoNotResolve(unresolved);
+    }
+
+    private async Task WarnAboutUnresolvedHostsAsync(IReadOnlyCollection<(string Key, string Host)> targets)
+    {
+        var unresolved = await FindUnresolvedAsync(targets, 1, CancellationToken.None);
+        if (unresolved.Count > 0)
+        {
+            _logger.LogWarning(
+                "Datastore hostname(s) do not resolve: {Unresolved}. The adapter starts from its stored configuration " +
+                "anyway; pipelines that need these hosts fail until the names resolve",
+                string.Join("; ", unresolved));
+        }
+    }
+
+    private async Task<List<string>> FindUnresolvedAsync(IReadOnlyCollection<(string Key, string Host)> targets,
+        int attempts, CancellationToken cancellationToken)
+    {
         var unresolved = new List<string>();
 
         foreach (var (key, host) in targets)
         {
-            if (await CanResolveAsync(host, cancellationToken))
+            if (await CanResolveAsync(host, attempts, cancellationToken))
             {
                 _logger.LogDebug("Datastore host '{Host}' ({Key}) resolves", host, key);
             }
@@ -85,12 +138,7 @@ public class DatastoreHostPreflight : IHostedService
             }
         }
 
-        if (unresolved.Count == 0)
-        {
-            return;
-        }
-
-        throw AdapterException.DatastoreHostsDoNotResolve(unresolved);
+        return unresolved;
     }
 
     /// <inheritdoc />
@@ -101,12 +149,14 @@ public class DatastoreHostPreflight : IHostedService
 
     private IEnumerable<(string Key, string Host)> CollectTargets()
     {
-        var keys = new List<string>(HostKeys);
+        // Edge mode: no central database key is read at all, so a value left in the chart cannot fail the start.
+        var isEdge = _configurationStore != null;
+        var keys = new List<string>(isEdge ? EdgeHostKeys : HostKeys);
 
         // CrateDB is an opt-in stack (StreamDataInstanceConfiguration.Enabled defaults to false), and
         // the chart renders its host either way. Checking it while the feature is off would fail
         // adapters that never touch it.
-        if (_configuration.GetValue(StreamDataEnabledKey, false))
+        if (!isEdge && _configuration.GetValue(StreamDataEnabledKey, false))
         {
             keys.Add(StreamDataHostKey);
         }
@@ -156,7 +206,7 @@ public class DatastoreHostPreflight : IHostedService
         return value.IndexOf(':', colon + 1) >= 0 ? value : value[..colon];
     }
 
-    private async Task<bool> CanResolveAsync(string host, CancellationToken cancellationToken)
+    private async Task<bool> CanResolveAsync(string host, int attempts, CancellationToken cancellationToken)
     {
         if (IPAddress.TryParse(host, out _))
         {
@@ -164,7 +214,7 @@ public class DatastoreHostPreflight : IHostedService
             return true;
         }
 
-        for (var attempt = 1; attempt <= Attempts; attempt++)
+        for (var attempt = 1; attempt <= attempts; attempt++)
         {
             try
             {
@@ -173,10 +223,10 @@ public class DatastoreHostPreflight : IHostedService
             }
             catch (Exception e) when (e is not OperationCanceledException)
             {
-                if (attempt == Attempts)
+                if (attempt == attempts)
                 {
                     _logger.LogWarning(e, "Datastore host '{Host}' did not resolve after {Attempts} attempts",
-                        host, Attempts);
+                        host, attempts);
                     return false;
                 }
 

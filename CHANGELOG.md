@@ -12,6 +12,26 @@ collect under `Unreleased` until the next communication release train.
   `Adapter does not receive messages: ...` per outage and one Info when it is over. `/healthz/ready` still answers 200
   and nothing restarts the adapter. Details: `docs/adapter-hub-registration.md`.
 
+- Durable entries for edge adapters (AB#11572): new nodes `PutDurableEntry@1`, `GetDurableEntry@1`,
+  `ReadDurableEntries@1` and `ConfirmDurableEntry@1` write, read (oldest first, without removing) and confirm JSON
+  values by key in named areas of a local store that survives a restart of the adapter (`IDurableEntryStore`, one
+  LiteDB file per adapter, `DurableEntryStore:FilePath`). Every write is one transaction, also over several areas,
+  followed by a forced checkpoint; a failed write (a full disk included) fails the node; nothing is deleted before it
+  is confirmed. The store is not separated by tenant, so the nodes refuse to run on a pool member. LiteDB 5 does not guarantee that a commit is flushed to disk. One LiteDB version for every package
+  (`OctoLiteDbVersion`, build error `OCTO0002` on another). Details: `docs/nodes.md`.
+
+- Offline start of a dedicated adapter (AB#11572): `Adapter:OfflineStartEnabled` (default off) with
+  `Adapter:OfflineConfigurationFilePath` and `Adapter:OfflineConfigurationKeyFilePath` (a mounted 32-byte key) stores
+  the last applied configuration encrypted with AES-256-GCM (owner-only file) and starts the pipelines from it while
+  the communication controller, identity or name service cannot be reached. With the switch on,
+  `HubReadinessProbeEnabled` and `HubRegistrationRecoveryEnabled` default to false (an explicit value wins) and the
+  health check `AdapterOfflineReadiness` (tag `ready`) reports pipelines registered and durable store writable. The
+  first registration afterwards updates the running pipelines instead of restarting them, a reconnect applies the
+  returned configuration, the first token is taken in the background, the name check reads only the broker host,
+  tries once and only warns, execution reports are sent from a background queue, and `AdapterEventHubStarter`
+  (an adapter service calls it instead of `IEventHubControl`) starts the message bus in the background, so an
+  unreachable broker does not hold the start. With the switch off nothing changes. Details: `docs/adapter-hub-registration.md`, `docs/adapter-hub-authentication.md`.
+
 - New transformation node `Count@1` (AB#9944, Feature AB#5953): writes the number of items of the array at `path`
   to `targetPath` as an integer. An empty array, a missing path and a null value give 0; an object or primitive
   fails the node naming its path. The schema requires a `targetPath` that is not blank and rejects unknown
@@ -132,6 +152,11 @@ collect under `Unreleased` until the next communication release train.
   kept verbatim by NLog when no arguments were given, and now no longer depend on that.
 
 ### Fixed
+
+- An adapter registers again within seconds after a controller restart or a tenant update (AB#11572): a
+  registration on a dead hub connection is handed back to the reconnect loop at once instead of waiting up to 30 s per
+  attempt (70 to 100 s in total before); the in-place back-off is 1 s per attempt. Details:
+  `docs/adapter-hub-registration.md`.
 
 - **AB#10705** — Pipeline schema generation no longer hangs or loses descriptions when two schema registries generate
   at the same time (parallel tests, several adapters in one process). NJsonSchema's XML docs reading
