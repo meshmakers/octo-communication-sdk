@@ -228,49 +228,21 @@ public class AdapterExecutionService : IAdapterHubCallbacks
     /// <summary>
     /// Base back-off between registration attempts; multiplied by the attempt number.
     /// </summary>
-    internal TimeSpan RegistrationRetryBaseDelay { get; set; } = TimeSpan.FromSeconds(2);
+    internal TimeSpan RegistrationRetryBaseDelay { get; set; } = TimeSpan.FromSeconds(1);
 
     /// <summary>
-    /// How long a registration attempt waits for the hub client to report a connection before it
-    /// invokes anyway. Invoking on a Disconnected connection can only fail, and failing fast here
-    /// would burn the bounded attempts for nothing.
+    /// Throws when the hub client reports no connection. Invoking on a Disconnected connection can
+    /// only fail, and only the SignalR (re)connect loop can start a new connection: the attempt is
+    /// handed back to it at once instead of waiting here for a connection that the server has already
+    /// dropped. That wait (up to 30 s per attempt, three attempts) delayed the registration after a
+    /// controller restart or a tenant update by 70 to 100 s.
     /// </summary>
-    internal TimeSpan HubConnectionWaitTimeout { get; set; } = TimeSpan.FromSeconds(30);
-
-    /// <summary>
-    /// Poll interval of <see cref="HubConnectionWaitTimeout"/>.
-    /// </summary>
-    internal TimeSpan HubConnectionPollInterval { get; set; } = TimeSpan.FromMilliseconds(250);
-
-    /// <summary>
-    /// Waits until the hub client reports a connection, bounded by
-    /// <see cref="HubConnectionWaitTimeout"/>. Never throws on timeout — the caller invokes anyway
-    /// and lets the retry (and ultimately the reconnect loop) deal with the failure.
-    /// </summary>
-    private async Task WaitForHubConnectionAsync(CancellationToken cancellationToken)
+    private void ThrowIfHubConnectionNotActive()
     {
-        if (_hubClient.IsAlive)
+        if (!_hubClient.IsAlive)
         {
-            return;
+            throw AdapterException.HubConnectionNotActive();
         }
-
-        _logger.Info("Waiting up to {Timeout} for the adapter hub connection to become active before registering",
-            HubConnectionWaitTimeout);
-
-        var waited = TimeSpan.Zero;
-        while (waited < HubConnectionWaitTimeout && !cancellationToken.IsCancellationRequested)
-        {
-            await Task.Delay(HubConnectionPollInterval, cancellationToken);
-            waited += HubConnectionPollInterval;
-
-            if (_hubClient.IsAlive)
-            {
-                return;
-            }
-        }
-
-        _logger.Warn("Adapter hub connection did not become active within {Timeout}, registering anyway",
-            HubConnectionWaitTimeout);
     }
 
     private readonly object _pendingConfigurationGate = new();
@@ -559,14 +531,16 @@ public class AdapterExecutionService : IAdapterHubCallbacks
                     // true while the connection is still Connecting — exactly the window that produces
                     // the exception. A strict `IsConnected` would have to be added to
                     // ISignalRClient in octo-sdk and shipped as a NuGet, so the actual wait for an
-                    // active connection is the retry: the next attempt runs after a back-off, by which
-                    // time the connection has either finished connecting or is gone for good.
+                    // active connection is the retry: the next attempt runs after a short back-off, by
+                    // which time the connection has either finished connecting or is gone for good.
+                    // A connection that is Disconnected is handed back to the reconnect loop without
+                    // a wait and without a retry in place (ThrowIfHubConnectionNotActive).
                     async Task<AdapterConfigurationDto> RegisterAtHubAsync()
                     {
                         for (var attempt = 1;; attempt++)
                         {
                             cancellationToken.ThrowIfCancellationRequested();
-                            await WaitForHubConnectionAsync(cancellationToken);
+                            ThrowIfHubConnectionNotActive();
 
                             if (_configurationStore != null)
                             {
@@ -582,9 +556,12 @@ public class AdapterExecutionService : IAdapterHubCallbacks
                                 _logger.Info("Registration successfull");
                                 return registeredConfiguration;
                             }
+                            // A connection that is gone after the failure cannot be repaired by a retry in
+                            // place: the failure goes back to the reconnect loop at once.
                             catch (Exception e) when (e is not OperationCanceledException
                                                       && e is not ObjectDisposedException
-                                                      && attempt < RegistrationMaxAttempts)
+                                                      && attempt < RegistrationMaxAttempts
+                                                      && _hubClient.IsAlive)
                             {
                                 _registrationState.MarkNotRegistered(e.Message);
 

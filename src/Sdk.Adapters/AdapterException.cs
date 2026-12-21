@@ -25,6 +25,12 @@ public class AdapterException : Exception
         return new AdapterException("Adapter RtId or Adapter CkTypeId not set");
     }
 
+    internal static Exception HubConnectionNotActive()
+    {
+        return new AdapterException(
+            "The adapter hub connection is not active; the registration is handed back to the reconnect loop.");
+    }
+
     internal static Exception OfflineConfigurationFilePathNotSet()
     {
         return new AdapterException(

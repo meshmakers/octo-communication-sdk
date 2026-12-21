@@ -14,7 +14,7 @@ applies_to: src/Sdk.Pipeline/EtlDataPipeline/Nodes/**, src/Sdk.Pipeline/EtlDataP
   `ExecuteCSharp`, `Logger`, `PrintDebug`, `SumAggregation`
 - **Loads**: `ToPipelineDataEvent@1`, `ToWebhook@1`, `SetPipelineExecutionResult@1`
 - **Buffering**: `Buffer`, `BufferRetrieval`
-- **Durable entries**: `PutDurableEntry@1`, `GetDurableEntry@1`
+- **Durable entries**: `PutDurableEntry@1`, `GetDurableEntry@1`, `ReadDurableEntries@1`, `ConfirmDurableEntry@1`
 
 Domain nodes (entity CRUD, stream data, HTTP, files, PDF, mail, …) live in `octo-mesh-adapter`, not
 here.
@@ -363,25 +363,36 @@ Tests: `GzipNodeTests` (round trips incl. a 5 MB XML and binary data, interop wi
 `TestData/Gzip/sample.xml.gz` and `GZipStream`, errors, decompression bomb), `GzipNodeConfigurationTests` (YAML,
 pipeline schema, the verify-before-store pipeline through the orchestrator).
 
-## `PutDurableEntry@1` and `GetDurableEntry@1` keep entries across restarts
+## Durable entry nodes keep entries across restarts
 
-The two nodes write and read entries of the adapter's local durable store (`IDurableEntryStore`,
-`Nodes/DurableEntries/`). An entry is a JSON value under a key in a named area; it survives a restart of the
-adapter process. The store belongs to the process, not to a tenant, so it is meant for a dedicated (edge) adapter.
+`PutDurableEntry@1`, `GetDurableEntry@1`, `ReadDurableEntries@1` and `ConfirmDurableEntry@1` write, read and confirm
+entries of the adapter's local durable store (`IDurableEntryStore`, `Nodes/DurableEntries/`). An entry is a JSON
+value under a key in a named area; it survives a restart of the adapter process. The store belongs to the process, not
+to a tenant, so it is meant for a dedicated (edge) adapter. The storage engine sits behind the interface: nodes and
+hosts see only `IDurableEntryStore` (`Put`, `PutMany`, `TryGet`, `Read`, `Confirm`, `CheckWritable`).
 
-- **Store**: `LiteDbDurableEntryStore`, one LiteDB 5.0.21 file per adapter, one shared `LiteDatabase` opened on
-  first use with `Connection=direct` and no password; an area is a collection, an entry the document
-  `{ _id: key, value: ... }`. The file path comes from the configuration section `DurableEntryStore:FilePath`
+- **Store**: `LiteDbDurableEntryStore`, one LiteDB 5 file per adapter, one shared `LiteDatabase` opened on first use
+  with `Connection=direct` and no password; an area is a collection, an entry the document
+  `{ _id: key, seq: ..., value: ... }`. All areas are collections of the same file, so one transaction covers several
+  areas (`PutMany`). The file path comes from the configuration section `DurableEntryStore:FilePath`
   (`DurableEntryStoreOptions`, bound by `AdapterBuilder` and `WebAdapterBuilder`); the default is
   `<LocalApplicationData>/.<entry assembly>/durable-entries.db`. `AddDataPipeline()` registers the store as a
   singleton (`TryAdd`, so a host can replace it).
-- **Writes**: each put is one LiteDB upsert, committed by LiteDB as a transaction of its own. A failed write (file
-  not openable, document above the LiteDB size limit, disposed store) throws to the node and fails the run; it is
-  never logged and swallowed as `LiteDatabaseExtensions.WithTransaction` of the edge buffer does.
-- **Limit**: in LiteDB 5.0.21 a commit is not guaranteed to be flushed to disk (`LiteDB/Engine/Disk/DiskService.cs`
-  lines 167-208 at tag `v5.0.21`, LiteDB issue #2818; fixed only in the 6.0 prereleases). An entry written shortly
-  before a power loss or a crash of the machine may be lost. This is read from the LiteDB source and issue, not
-  measured; the XML documentation of `LiteDbDurableEntryStore` states the same.
+- **Writes**: every write (`Put`, `PutMany`, `Confirm`) runs under one lock of the store in one explicit LiteDB
+  transaction, **followed by a forced checkpoint** that copies the committed pages from the LiteDB log into the data
+  file before the write returns. A failed write (file not openable, a full disk, a document above the LiteDB size
+  limit, a disposed store) rolls the transaction back and throws to the node, which fails the run; it is never logged
+  and swallowed as `LiteDatabaseExtensions.WithTransaction` of the edge buffer does. When the checkpoint fails after
+  the commit the caller gets the exception too; writing again is safe (upsert).
+- **Nothing is deleted before it is confirmed**: reading (`GetDurableEntry@1`, `ReadDurableEntries@1`) never removes
+  an entry; only `ConfirmDurableEntry@1` deletes one.
+- **One LiteDB version**: every package of this repository that uses LiteDB references `$(OctoLiteDbVersion)` from
+  `Directory.Build.props`; a `PackageReference` to another LiteDB version fails restore and build with `OCTO0002`.
+- **Limit**: in LiteDB 5 a commit is not guaranteed to be flushed to disk (`LiteDB/Engine/Disk/DiskService.cs` at tag
+  `v5.0.21`, LiteDB issue #2818; fixed only in the 6.0 prereleases). The forced checkpoint narrows the window in which
+  a committed entry lives only in the log; it does not make the write an fsync. An entry written shortly before a power
+  loss or a crash of the machine may be lost. This is read from the LiteDB source and issue, not measured; the XML
+  documentation of `LiteDbDurableEntryStore` states the same.
 - **`area`**: a letter or underscore, then letters, digits or underscores, at most 60 characters; compared without
   regard to case. Any other name fails the node with a `PipelineConfigurationException` naming the node path.
 - **`keyPath`**: the key is the string at `keyPath`, or a number there in its JSON text (`42`). A missing value,
@@ -392,11 +403,20 @@ adapter process. The store belongs to the process, not to a tenant, so it is mea
   passed on unchanged.
 - **`GetDurableEntry@1`** writes the stored value to `targetPath` with the node's write settings. **A missing entry
   writes JSON `null`** to `targetPath`, the same as an entry stored as null, so a following `If@1` can branch on it.
+- **`ReadDurableEntries@1`** (strict schema) writes up to `maxCount` entries of `area` (default 100, at least 1) to
+  `targetPath` as an array of `{ "key": ..., "value": ... }`, oldest first (the order in which a key was first
+  written; replacing an entry keeps its place). An empty area writes an empty array. Entries a run read but did not
+  confirm are read again by the next run.
+- **`ConfirmDurableEntry@1`** (strict schema) deletes the entry under the key at `keyPath` in `area`. An entry that is
+  already gone is not an error, so a confirmation can be repeated. A pipeline confirms an entry only after its own
+  work with it succeeded (for example, the upload of an outbox entry).
 
 Tests: `LiteDbDurableEntryStoreTests` (round trip, a new store instance on the same file reads the entry, upsert,
-missing key, null, areas, failed writes throw, area and key rules, registration), `DurableEntryNodeTests` (put and
-get, missing key, number key, key and value errors, failed write fails the node, node registration). There are no
-crash or power-loss tests of LiteDB; its flush behaviour is documented above from its source.
+missing key, null, areas, failed writes throw, one transaction over several areas rolled back as a whole, a full disk
+through a failing stream, read order and limit, confirm, writable check, area and key rules, registration),
+`DurableEntryNodeTests` (all four nodes, missing key, number key, key and value errors, failed write fails the node,
+node registration), `FailNodeSchemaTests` (the two new nodes are strict). There are no crash or power-loss tests of
+LiteDB; its flush behaviour is documented above from its source.
 
 ## `FromHttpRequest@2` publishes an HTTP route (`Sdk.Common.Web/HttpTriggers/`)
 
