@@ -1,3 +1,4 @@
+using System.Text;
 using System.Text.Json.Nodes;
 using LiteDB;
 using Meshmakers.Octo.Sdk.Common.EtlDataPipeline.Nodes.DurableEntries;
@@ -196,5 +197,216 @@ public sealed class LiteDbDurableEntryStoreTests : IDisposable
         Assert.Same(store, provider.GetRequiredService<IDurableEntryStore>());
         store.Put("entries", "k-1", JsonValue.Create(1));
         Assert.True(File.Exists(FilePath));
+    }
+
+    [Fact]
+    public void PutMany_WritesSeveralAreasInOneTransaction()
+    {
+        var store = CreateStore();
+
+        store.PutMany([
+            new DurableEntry("outbox", "o-1", JsonValue.Create("sent later")),
+            new DurableEntry("state", "counter", JsonNode.Parse("7"))
+        ]);
+
+        Assert.True(store.TryGet("outbox", "o-1", out var outbox));
+        Assert.Equal("sent later", outbox!.GetValue<string>());
+        Assert.True(store.TryGet("state", "counter", out var counter));
+        Assert.Equal(7, counter!.GetValue<long>());
+    }
+
+    [Fact]
+    public void PutMany_FailingSecondWrite_RollsBackTheFirst()
+    {
+        var store = CreateStore();
+        var tooLarge = JsonValue.Create(new string('x', 20 * 1024 * 1024));
+
+        Assert.Throws<LiteException>(() => store.PutMany([
+            new DurableEntry("outbox", "o-1", JsonValue.Create("first")),
+            new DurableEntry("state", "counter", tooLarge)
+        ]));
+
+        Assert.False(store.TryGet("outbox", "o-1", out _));
+        Assert.False(store.TryGet("state", "counter", out _));
+    }
+
+    [Fact]
+    public void PutMany_InvalidAreaInTheList_WritesNothing()
+    {
+        var store = CreateStore();
+
+        Assert.Throws<ArgumentException>(() => store.PutMany([
+            new DurableEntry("outbox", "o-1", JsonValue.Create(1)),
+            new DurableEntry("bad area", "o-2", JsonValue.Create(2))
+        ]));
+
+        Assert.False(store.TryGet("outbox", "o-1", out _));
+    }
+
+    [Fact]
+    public void Read_ReturnsTheOldestEntriesFirst_UpToMaxCount_AndRemovesNothing()
+    {
+        var store = CreateStore();
+        store.Put("outbox", "c", JsonNode.Parse("1"));
+        store.Put("outbox", "a", JsonNode.Parse("2"));
+        store.Put("outbox", "b", JsonNode.Parse("3"));
+        store.Put("outbox", "c", JsonNode.Parse("4"));
+
+        var firstTwo = store.Read("outbox", 2);
+        var all = store.Read("outbox", 10);
+
+        Assert.Equal(["c", "a"], firstTwo.Select(e => e.Key));
+        Assert.Equal(["c", "a", "b"], all.Select(e => e.Key));
+        Assert.Equal(4, all[0].Value!.GetValue<long>());
+        Assert.All(all, e => Assert.Equal("outbox", e.Area));
+    }
+
+    [Fact]
+    public void Read_EmptyArea_ReturnsAnEmptyList()
+    {
+        Assert.Empty(CreateStore().Read("outbox", 5));
+    }
+
+    [Fact]
+    public void Read_MaxCountBelowOne_Throws()
+    {
+        Assert.Throws<ArgumentOutOfRangeException>(() => CreateStore().Read("outbox", 0));
+    }
+
+    [Fact]
+    public void Confirm_DeletesOnlyThatEntry_AndAnUnconfirmedEntrySurvivesARestart()
+    {
+        var first = CreateStore();
+        first.Put("outbox", "o-1", JsonValue.Create(1));
+        first.Put("outbox", "o-2", JsonValue.Create(2));
+
+        Assert.True(first.Confirm("outbox", "o-1"));
+        Assert.False(first.Confirm("outbox", "o-1"));
+        first.Dispose();
+
+        var second = CreateStore();
+        var left = second.Read("outbox", 10);
+
+        Assert.Equal(["o-2"], left.Select(e => e.Key));
+    }
+
+    [Fact]
+    public void CheckWritable_WritesTheFile_AndTheProbeAreaStaysReserved()
+    {
+        var store = CreateStore();
+
+        store.CheckWritable();
+
+        Assert.True(File.Exists(FilePath));
+        Assert.Throws<ArgumentException>(() => store.Read(LiteDbDurableEntryStore.ProbeArea, 10));
+        Assert.Throws<ArgumentException>(() =>
+            store.Put(LiteDbDurableEntryStore.ProbeArea, "k", JsonValue.Create(1)));
+    }
+
+    [Fact]
+    public void Put_IsCheckpointedIntoTheDataFile_BeforeItReturns()
+    {
+        var data = new FailingStream();
+        var log = new FailingStream();
+        var store = CreateStore(() => new LiteDatabase(data, null, log));
+
+        store.Put("entries", "k-1", JsonValue.Create("marker-0f3c9a"));
+
+        Assert.Contains("marker-0f3c9a", Encoding.UTF8.GetString(data.ToArray()));
+    }
+
+    [Fact]
+    public void Put_OnAFullDisk_ThrowsAnIOException()
+    {
+        var data = new FailingStream();
+        var log = new FailingStream();
+        var store = CreateStore(() => new LiteDatabase(data, null, log));
+        store.Put("entries", "k-1", JsonValue.Create(1));
+
+        data.IsFull = true;
+        log.IsFull = true;
+
+        var thrown = Assert.ThrowsAny<Exception>(() =>
+            store.Put("entries", "k-2", JsonValue.Create(new string('y', 64 * 1024))));
+        Assert.True(ChainContainsIoException(thrown), thrown.ToString());
+    }
+
+    [Fact]
+    public void CheckWritable_OnAFullDisk_Throws()
+    {
+        var data = new FailingStream();
+        var log = new FailingStream();
+        var store = CreateStore(() => new LiteDatabase(data, null, log));
+        store.CheckWritable();
+
+        data.IsFull = true;
+        log.IsFull = true;
+
+        var thrown = Assert.ThrowsAny<Exception>(() => store.CheckWritable());
+        Assert.True(ChainContainsIoException(thrown), thrown.ToString());
+    }
+
+    private LiteDbDurableEntryStore CreateStore(Func<LiteDatabase> open)
+    {
+        var store = new LiteDbDurableEntryStore(open);
+        _stores.Add(store);
+        return store;
+    }
+
+    private static bool ChainContainsIoException(Exception? e)
+    {
+        for (; e != null; e = e.InnerException)
+        {
+            if (e is IOException)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    ///     A memory stream that refuses every write once <see cref="IsFull" /> is set, as a full disk does.
+    /// </summary>
+    private sealed class FailingStream : MemoryStream
+    {
+        public bool IsFull { get; set; }
+
+        public override void Write(byte[] buffer, int offset, int count)
+        {
+            ThrowIfFull();
+            base.Write(buffer, offset, count);
+        }
+
+        public override void Write(ReadOnlySpan<byte> buffer)
+        {
+            ThrowIfFull();
+            base.Write(buffer);
+        }
+
+        public override void WriteByte(byte value)
+        {
+            ThrowIfFull();
+            base.WriteByte(value);
+        }
+
+        public override void SetLength(long value)
+        {
+            if (value > Length)
+            {
+                ThrowIfFull();
+            }
+
+            base.SetLength(value);
+        }
+
+        private void ThrowIfFull()
+        {
+            if (IsFull)
+            {
+                throw new IOException("No space left on device");
+            }
+        }
     }
 }

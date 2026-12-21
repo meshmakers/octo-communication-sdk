@@ -197,5 +197,107 @@ public sealed class DurableEntryNodeTests(NodeFixture fixture) : IClassFixture<N
         Assert.True(lookup.TryCreateInstance(provider, getName, next, out var getNode));
         Assert.IsType<PutDurableEntryNode>(putNode);
         Assert.IsType<GetDurableEntryNode>(getNode);
+
+        Assert.True(lookup.TryGetNodeConfigurationQualifiedName(typeof(ReadDurableEntriesNodeConfiguration), out var readName));
+        Assert.True(lookup.TryGetNodeConfigurationQualifiedName(typeof(ConfirmDurableEntryNodeConfiguration), out var confirmName));
+        Assert.True(lookup.TryCreateInstance(provider, readName, next, out var readNode));
+        Assert.True(lookup.TryCreateInstance(provider, confirmName, next, out var confirmNode));
+        Assert.IsType<ReadDurableEntriesNode>(readNode);
+        Assert.IsType<ConfirmDurableEntryNode>(confirmNode);
+    }
+
+    private async Task<IDataContext> ReadAsync(string json, ReadDurableEntriesNodeConfiguration config)
+    {
+        var (dataContext, nodeContext) = Prepare(json, config, "ReadDurableEntries");
+        var next = A.Fake<NodeDelegate>();
+        await new ReadDurableEntriesNode(next, Store).ProcessObjectAsync(dataContext, nodeContext);
+        A.CallTo(() => next.Invoke(dataContext, nodeContext)).MustHaveHappenedOnceExactly();
+        return dataContext;
+    }
+
+    private async Task ConfirmAsync(string json, ConfirmDurableEntryNodeConfiguration config)
+    {
+        var (dataContext, nodeContext) = Prepare(json, config, "ConfirmDurableEntry");
+        var next = A.Fake<NodeDelegate>();
+        await new ConfirmDurableEntryNode(next, Store).ProcessObjectAsync(dataContext, nodeContext);
+        A.CallTo(() => next.Invoke(dataContext, nodeContext)).MustHaveHappenedOnceExactly();
+    }
+
+    [Fact]
+    public async Task Read_WritesTheOldestEntriesAsKeyValueArray_AndConfirmRemovesOnlyTheConfirmedOne()
+    {
+        Store.Put("outbox", "o-1", JsonNode.Parse("""{ "n": 1 }"""));
+        Store.Put("outbox", "o-2", JsonNode.Parse("""{ "n": 2 }"""));
+        Store.Put("outbox", "o-3", JsonNode.Parse("""{ "n": 3 }"""));
+
+        var ctx = await ReadAsync("{}",
+            new ReadDurableEntriesNodeConfiguration { Area = "outbox", MaxCount = 2, TargetPath = "$.pending" });
+
+        Assert.Equal("""[{"key":"o-1","value":{"n":1}},{"key":"o-2","value":{"n":2}}]""",
+            ctx.Get<JsonNode>("$.pending")!.ToJsonString());
+
+        await ConfirmAsync("""{ "id": "o-1" }""",
+            new ConfirmDurableEntryNodeConfiguration { Area = "outbox", KeyPath = "$.id" });
+
+        Assert.Equal(["o-2", "o-3"], Store.Read("outbox", 10).Select(e => e.Key));
+    }
+
+    [Fact]
+    public async Task Read_WithoutMaxCount_UsesTheDefault_AndAnEmptyAreaWritesAnEmptyArray()
+    {
+        var ctx = await ReadAsync("{}", new ReadDurableEntriesNodeConfiguration { Area = "outbox", TargetPath = "$.pending" });
+
+        Assert.Equal("[]", ctx.Get<JsonNode>("$.pending")!.ToJsonString());
+        Assert.Equal(100, ReadDurableEntriesNodeConfiguration.DefaultMaxCount);
+    }
+
+    [Fact]
+    public async Task Read_MaxCountBelowOne_FailsTheNode_WithAConfigurationError()
+    {
+        var config = new ReadDurableEntriesNodeConfiguration { Area = "outbox", MaxCount = 0, TargetPath = "$.pending" };
+        var (dataContext, nodeContext) = Prepare("{}", config, "ReadDurableEntries");
+        var next = A.Fake<NodeDelegate>();
+
+        var exception = await Assert.ThrowsAsync<PipelineConfigurationException>(() =>
+            new ReadDurableEntriesNode(next, Store).ProcessObjectAsync(dataContext, nodeContext));
+
+        Assert.Contains("maxCount", exception.Message);
+        A.CallTo(next).MustNotHaveHappened();
+    }
+
+    [Fact]
+    public async Task Confirm_AnEntryThatIsGone_PassesOn()
+    {
+        await ConfirmAsync("""{ "id": "never-written" }""",
+            new ConfirmDurableEntryNodeConfiguration { Area = "outbox", KeyPath = "$.id" });
+    }
+
+    [Fact]
+    public async Task Confirm_WithoutAKey_FailsTheNode_AndDeletesNothing()
+    {
+        Store.Put("outbox", "o-1", JsonValue.Create(1));
+        var config = new ConfirmDurableEntryNodeConfiguration { Area = "outbox", KeyPath = "$.id" };
+        var (dataContext, nodeContext) = Prepare("{}", config, "ConfirmDurableEntry");
+        var next = A.Fake<NodeDelegate>();
+
+        await Assert.ThrowsAsync<PipelineExecutionException>(() =>
+            new ConfirmDurableEntryNode(next, Store).ProcessObjectAsync(dataContext, nodeContext));
+
+        Assert.Single(Store.Read("outbox", 10));
+        A.CallTo(next).MustNotHaveHappened();
+    }
+
+    [Fact]
+    public async Task Confirm_FailedWrite_FailsTheNode()
+    {
+        var store = A.Fake<IDurableEntryStore>();
+        A.CallTo(() => store.Confirm(A<string>._, A<string>._)).Throws(new IOException("disk full"));
+        var config = new ConfirmDurableEntryNodeConfiguration { Area = "outbox", KeyPath = "$.id" };
+        var (dataContext, nodeContext) = Prepare("""{ "id": "o-1" }""", config, "ConfirmDurableEntry");
+        var next = A.Fake<NodeDelegate>();
+
+        await Assert.ThrowsAsync<IOException>(() =>
+            new ConfirmDurableEntryNode(next, store).ProcessObjectAsync(dataContext, nodeContext));
+        A.CallTo(next).MustNotHaveHappened();
     }
 }

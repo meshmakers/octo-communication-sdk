@@ -124,7 +124,7 @@ public static class ServiceCollectionExtensions
         services.AddHostedService<BufferSchedulerHostedService>();
         services.AddSingleton<IBufferScheduler, BufferScheduler>();
 
-        // AB#10370: durable entries of the adapter (one LiteDB file, opened on first use). The host binds
+        // Durable entries of the adapter (one LiteDB file, opened on first use). The host binds
         // DurableEntryStoreOptions from the "DurableEntryStore" section; without it the default path applies.
         services.AddOptions<DurableEntryStoreOptions>();
         services.TryAddSingleton<IDurableEntryStore, LiteDbDurableEntryStore>();
@@ -154,6 +154,7 @@ public static class ServiceCollectionExtensions
         builder.RegisterNode<SetJsonNode>();
         builder.RegisterNode<SetPrimitiveValueNode>();
         builder.RegisterNode<BufferRetrievalNode>();
+        builder.RegisterNode<ReadDurableEntriesNode>();
         builder.RegisterNode<GetDurableEntryNode>();
 
         // Register extract nodes
@@ -162,6 +163,7 @@ public static class ServiceCollectionExtensions
         // Register load nodes
         builder.RegisterNode<BufferNode>();
         builder.RegisterNode<PutDurableEntryNode>();
+        builder.RegisterNode<ConfirmDurableEntryNode>();
         builder.RegisterNode<ToPipelineDataEventNode>();
         builder.RegisterNode<SetPipelineExecutionResultNode>();
         builder.RegisterNode<ToWebhookNode>();
