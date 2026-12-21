@@ -1,6 +1,6 @@
 ---
-description: Built-in node inventory and the behaviour of DateTime, ExecuteCSharp, Logger, Fail and the durable entry nodes.
-applies_to: src/Sdk.Pipeline/EtlDataPipeline/Nodes/**, src/Sdk.Pipeline/EtlDataPipeline/DefaultPipelineLogger.cs
+description: Built-in node inventory and the behaviour of DateTime, ExecuteCSharp, Logger, Fail and the durable entry nodes, and the HTTP trigger.
+applies_to: src/Sdk.Pipeline/EtlDataPipeline/Nodes/**, src/Sdk.Pipeline/EtlDataPipeline/DefaultPipelineLogger.cs, src/Sdk.Common.Web/HttpTriggers/**
 ---
 
 # Node inventory (`src/Sdk.Pipeline/EtlDataPipeline/Nodes/`)
@@ -21,6 +21,10 @@ here.
 
 `PostgreSqlWrite@1` is in the package `Meshmakers.Octo.Sdk.PostgreSqlNodes`, which an adapter adds with
 `AddPostgreSqlNodes()`: see `postgresql-write.md`.
+
+The HTTP trigger `FromHttpRequest@2` has its configuration here (`Nodes/Triggers/FromHttpRequestNodeConfiguration2.cs`)
+and its node in `Meshmakers.Octo.Sdk.Common.Web`, which an ASP.NET Core adapter host adds with
+`AddHttpRequestTrigger()`: see the section at the end.
 
 ## `Sort@1` orders an array by keys
 
@@ -393,3 +397,60 @@ Tests: `LiteDbDurableEntryStoreTests` (round trip, a new store instance on the s
 missing key, null, areas, failed writes throw, area and key rules, registration), `DurableEntryNodeTests` (put and
 get, missing key, number key, key and value errors, failed write fails the node, node registration). There are no
 crash or power-loss tests of LiteDB; its flush behaviour is documented above from its source.
+
+## `FromHttpRequest@2` publishes an HTTP route (`Sdk.Common.Web/HttpTriggers/`)
+
+The trigger publishes `method` + `path` under the adapter's tenant prefix (`/{tenant}{path}`, compared without regard to
+case) and runs the pipeline for every request on it. Properties: `method` (`Get`, `Post`, `Put`, `Delete`), `path`,
+`allowAnonymous`, `requiredRoles`. The data root of a run is the request: `path`, `method`, `principal` (only when the
+caller check verified an identity), `headers` (without `Authorization`, `Proxy-Authorization`, `Cookie` and the
+credential header of the caller check), `body` (parsed JSON for `application/json` and the JSON media types, text for
+`text/plain`, base64 with `bodyEncoding` for binary data), `files`/`formData` for multipart forms and `query`. The answer
+is the final data root without the request envelope (`HttpResponseGuard`); a failed run answers 500 with
+`{"errorMessage": "<the node's message>"}`. A known path with another method keeps the empty 200 of the released
+node version. The route table is a concurrent dictionary: routes are published and removed while requests are read.
+A route handle removes only the route it published: when a configuration update replaces a pipeline, a late or
+repeated stop of the old node cannot remove the route the new node published on the same method and path.
+
+A host adds it with `AddHttpRequestTrigger()` on its `IDataPipelineBuilder` and `UseHttpRequestTriggers()` on its
+application (after its authentication middleware when its caller check reads the user). The settings come from the
+section `Adapter:HttpTrigger` (`HttpTriggerOptions`; environment variables `OCTO_ADAPTER__HTTPTRIGGER__SITETOKEN`,
+`OCTO_ADAPTER__HTTPTRIGGER__ALLOWEDORIGINS__0`, ...). Four seams, each registered with `TryAdd`, so a host that
+registers its own before the call keeps it:
+
+| Seam | Default | What it decides |
+|---|---|---|
+| `IHttpRouteCallerCheck` | `SiteTokenCallerCheck` | Who may call a route; which header never reaches the data; which routes are refused when published |
+| `IHttpRouteAudit` | `LogOnlyHttpRouteAudit` | What is recorded per published route and per answered request |
+| `IHttpRouteErrorMapper` | `NoHttpRouteErrorMapper` | Which exceptions of the host's services become an answer instead of the generic error body |
+| `IHttpTriggerDryRunEndpoints` | `NoHttpTriggerDryRunEndpoints` | Whether a route is dry-runnable |
+
+**Site token (default caller check).** Every route needs `Adapter:HttpTrigger:SiteToken` in the header
+`X-Octo-Site-Token`, also a route with `allowAnonymous`. Without a configured token every call is answered 403 (fail
+closed); a missing, wrong or repeated header 401. The values are compared in constant time (SHA-256 of both,
+fixed-time comparison). The header never reaches the pipeline data, not even on a route that receives the credential
+headers, and no principal or token is passed on. A route with `requiredRoles` fails to publish (`HttpRouteException`),
+so its pipeline does not start: the site token names no caller. Keep the token in a secret.
+
+**Browser callers (CORS).** `Adapter:HttpTrigger:AllowedOrigins` lists the origins (`scheme://host[:port]`) whose
+pages may call the routes, for example a kiosk page served from another local port. A preflight (`OPTIONS` with
+`Access-Control-Request-Method`) of a listed origin for a published method and path is answered 204 with
+`Access-Control-Allow-Origin` (the origin), `Access-Control-Allow-Methods` (the requested method),
+`Access-Control-Allow-Headers` (`Content-Type, Authorization, X-Octo-Site-Token`), `Access-Control-Max-Age` (600) and
+`Vary: Origin`; it runs no caller check and no pipeline. A request of a listed origin gets
+`Access-Control-Allow-Origin` and `Vary: Origin` and is checked as any other. Origins are compared exactly, without
+regard to case and a trailing slash; a wildcard, the opaque origin `null` and a repeated `Origin` header match
+nothing. Empty (the default): no CORS header is ever written, so a page of another origin cannot call a route; this
+is the behaviour of a host that configures nothing, also of the central mesh adapter.
+
+**Log-only audit (default).** One information line per published route (method, route) and per answered request
+(method, route, status, duration), also for a refused call. `HttpRouteAuditEntry` carries nothing else, so no request
+body, header, token or query value can reach an audit.
+
+Tests (project `Sdk.Common.Web.Tests`): `HttpRouteServiceTests` (route matching, wrong method, body parsing,
+credential headers, principal, response guard, error body, audit per request, route table under concurrent change,
+stale handle, configuration updates while requests are answered), `SiteTokenCallerCheckTests` (fail closed, 401
+cases, withheld header, no principal, refused roles, wrong method), `HttpRouteCorsTests` (preflight and request of a
+listed origin, none configured, other origins, wildcard, unknown method or path, repeated header),
+`LogOnlyHttpRouteAuditTests` (no request value in an audit line), `FromHttpRequestNode2Tests` (route, error mapper,
+dry run, stop, registration defaults, settings from `Adapter:HttpTrigger`, a route with required roles does not start).

@@ -39,6 +39,16 @@
         <ProjectReference Include="..\Sdk.Pipeline\Sdk.Pipeline.csproj" />
     </ItemGroup>
 
+    <ItemGroup>
+        <!-- The HTTP trigger's internals (route middleware, response guard, token comparison) are tested directly. -->
+        <AssemblyAttribute Include="System.Runtime.CompilerServices.InternalsVisibleToAttribute">
+            <_Parameter1>Sdk.Common.Web.Tests</_Parameter1>
+        </AssemblyAttribute>
+        <AssemblyAttribute Include="System.Runtime.CompilerServices.InternalsVisibleToAttribute">
+            <_Parameter1>DynamicProxyGenAssembly2</_Parameter1>
+        </AssemblyAttribute>
+    </ItemGroup>
+
     <Target Name="CopyProjectReferencesToPackage" DependsOnTargets="ResolveReferences">
         <ItemGroup>
             <!-- The dependencies of your MSBuild task must be packaged inside the package, they cannot be expressed as normal PackageReferences -->

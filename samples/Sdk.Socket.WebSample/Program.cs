@@ -1,4 +1,5 @@
 using Meshmakers.Octo.Sdk.Common.Adapters;
+using Meshmakers.Octo.Sdk.Common.Web.HttpTriggers;
 using Meshmakers.Octo.Sdk.Common.Web.Sockets;
 using Sdk.Socket.WebSample;
 
@@ -8,7 +9,9 @@ await plugBuilder.RunAsync(args, builder =>
     {
         builder.Services.AddSingleton<IAdapterService, WebDemoAdapterService>();
 
-        builder.Services.AddDataPipeline();
+        // FromHttpRequest@2 with the edge defaults: every route needs Adapter:HttpTrigger:SiteToken in the header
+        // X-Octo-Site-Token; browser pages of Adapter:HttpTrigger:AllowedOrigins may call the routes.
+        builder.Services.AddDataPipeline().AddHttpRequestTrigger();
 
         // Add services to the container.
         builder.Services.AddControllers();
@@ -27,6 +30,8 @@ await plugBuilder.RunAsync(args, builder =>
         app.UseHttpsRedirection();
 
         app.UseAuthorization();
+
+        app.UseHttpRequestTriggers();
 
         app.MapControllers();
         

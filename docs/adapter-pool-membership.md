@@ -27,7 +27,8 @@ configuration is complete, and logs one warning if something had configured it.
 It exists because "it is null on a pool member" was a claim three call sites in two repositories rely
 on and that nothing made true: `AdapterOptions`' constructor sets a built-in default tenant, and the local
 runbook instructed the operator to set the key to the **lending** tenant. The reads are
-`AdapterExecutionService.CkModelChangedAsync`, `HttpRequestService` (route prefix and authorization)
+`AdapterExecutionService.CkModelChangedAsync`, `HttpRouteService` in `Sdk.Common.Web` (route prefix; formerly
+it was the mesh adapter's `HttpRequestService`, whose authorization part is now its `IdentityTokenCallerCheck`)
 and — the one that costs something — `ServiceAccountTokenService.ResolveTenantId` in
 `octo-mesh-adapter`, where a `ServiceAccountConfiguration` naming no tenant falls back to this value.
 With the lender's id present, a borrower's leased execution would have acquired a token for the

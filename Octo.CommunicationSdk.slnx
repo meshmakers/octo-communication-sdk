@@ -21,5 +21,6 @@
     <Project Path="tests/Sdk.Common.IntegrationTests/Sdk.Common.IntegrationTests.csproj" />
     <Project Path="tests/Sdk.Common.PipelineParityTests/Sdk.Common.PipelineParityTests.csproj" />
     <Project Path="tests/Sdk.Common.Tests/Sdk.Common.Tests.csproj" />
+    <Project Path="tests/Sdk.Common.Web.Tests/Sdk.Common.Web.Tests.csproj" />
   </Folder>
 </Solution>
