@@ -37,7 +37,7 @@ repositories need no source change beyond a package reference.
 | `src/Sdk.Adapters/AdapterPool*.cs`, `src/Sdk.Adapters/IAdapterLease*.cs`, `src/Sdk.Adapters/AdapterNodeDescriptorProjection.cs` | `docs/adapter-pool-membership.md` |
 | `src/Sdk.Adapters/{AdapterBuilder,AdapterHostRunGuard,BackgroundServiceWatch}.cs`, `src/Sdk.Common.Web/Sockets/WebAdapterBuilder.cs` | `docs/adapter-process-exit.md` |
 | `src/Sdk.Pipeline/Services/{ExecutePipelineOptions,VerifiedPrincipal}.cs`, `src/Sdk.Pipeline/EtlDataPipeline/Nodes/{Triggers/From*,Loads/ToPipelineDataEvent}Node.cs` | `docs/execution-identity.md` |
-| `src/Sdk.Pipeline/EtlDataPipeline/Nodes/**`, `src/Sdk.Pipeline/EtlDataPipeline/DefaultPipelineLogger.cs` | `docs/nodes.md` |
+| `src/Sdk.Pipeline/EtlDataPipeline/Nodes/**`, `src/Sdk.Pipeline/EtlDataPipeline/DefaultPipelineLogger.cs`, `src/Sdk.Common.Web/HttpTriggers/**` | `docs/nodes.md` |
 | `src/Sdk.Pipeline/EtlDataPipeline/**`, `tests/Sdk.Common.PipelineParityTests/**` | `docs/pipeline-data-flow.md` |
 | `src/Sdk.Adapters/{AdapterPool*,HubRegistration*}.cs`, `**/PipelineRegistryService.cs`, `tests/**/AdapterPool*` | `docs/pool-member-recovery.md` |
 | `src/Sdk.PostgreSqlNodes/**`, `tests/Sdk.Common.Tests/PostgreSql/**` | `docs/postgresql-write.md` |
@@ -80,7 +80,8 @@ change did not happen:**
    so without this the consumer keeps building against the previous package no matter what is in
    `dev/nuget` (`Remove-GlobalNuGetPackages` in octo-tools).
 
-Test projects: `Sdk.Common.Tests` (unit), `Sdk.Common.IntegrationTests`, and
+Test projects: `Sdk.Common.Tests` (unit), `Sdk.Common.Web.Tests` (unit, the HTTP trigger of `Sdk.Common.Web`),
+`Sdk.Common.IntegrationTests`, and
 `Sdk.Common.PipelineParityTests` — the last one enforces the Newtonsoft→System.Text.Json numeric and
 scalar round-trip contract with Newtonsoft as the oracle. The serialization rules themselves live in the
 `octo-construction-kit-engine` repository (`octo-construction-kit-engine/docs/ck-schema-and-json-serialization.md`).

@@ -49,7 +49,11 @@ public class TriggerProcessBoundGuardTests
             // would block on-demand for same-workload chaining, which cannot lose anything. The fix
             // belongs on the queue or the send path, not on this attribute.
             ["FromPipelineDataEvent@1"] =
-                "Chaining within a DataFlow; classified wake-capable by the on-demand design."
+                "Chaining within a DataFlow; classified wake-capable by the on-demand design.",
+
+            // Same classification as in the mesh adapter, where the configuration lived before: the
+            // HTTP activator of the platform wakes the workload and holds the request.
+            ["FromHttpRequest@2"] = "HTTP activator wakes the workload and holds the request."
         };
 
     public static TheoryData<string> TriggerConfigurationNames()

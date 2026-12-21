@@ -32,6 +32,18 @@ collect under `Unreleased` until the next communication release train.
   (an adapter service calls it instead of `IEventHubControl`) starts the message bus in the background, so an
   unreachable broker does not hold the start. With the switch off nothing changes. Details: `docs/adapter-hub-registration.md`, `docs/adapter-hub-authentication.md`.
 
+- HTTP trigger for every ASP.NET Core adapter host (AB#11573): `FromHttpRequest@2` (same name, version and
+  properties as in the mesh adapter) with its route table, route middleware and response guard now lives in
+  `Meshmakers.Octo.Sdk.Common.Web` (`AddHttpRequestTrigger()`, `UseHttpRequestTriggers()`); its configuration and
+  `HttpMethod` in `Meshmakers.Octo.Sdk.Pipeline`. Caller check, audit, error mapping and dry run are seams
+  (`IHttpRouteCallerCheck`, `IHttpRouteAudit`, `IHttpRouteErrorMapper`, `IHttpTriggerDryRunEndpoints`) a host
+  replaces. Defaults for an adapter without the identity service: the site token (`Adapter:HttpTrigger:SiteToken`,
+  header `X-Octo-Site-Token`, constant-time compare; no token configured refuses every route with 403, a missing or
+  wrong token 401; a route with `requiredRoles` does not start; the header never reaches the pipeline data), a
+  log-only audit (route, method, status, duration) and no dry run. Browser pages of the origins in
+  `Adapter:HttpTrigger:AllowedOrigins` may call the routes (CORS); none configured means none allowed. The route table
+  is thread-safe, and a replaced pipeline cannot remove the route of its successor. Details: `docs/nodes.md`.
+
 - New transformation node `Count@1` (AB#9944, Feature AB#5953): writes the number of items of the array at `path`
   to `targetPath` as an integer. An empty array, a missing path and a null value give 0; an object or primitive
   fails the node naming its path. The schema requires a `targetPath` that is not blank and rejects unknown
