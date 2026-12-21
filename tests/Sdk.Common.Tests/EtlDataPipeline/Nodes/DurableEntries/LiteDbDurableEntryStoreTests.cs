@@ -137,6 +137,49 @@ public sealed class LiteDbDurableEntryStoreTests : IDisposable
     }
 
     [Fact]
+    public void FailedFirstOpen_IsTriedAgain_AndTheStoreRecovers()
+    {
+        // The first open fails (volume not mounted yet, file still locked by the previous process); a later open
+        // succeeds. The failure must not be cached: the store and its readiness check recover without a restart.
+        var opens = 0;
+        var store = CreateStore(() =>
+        {
+            opens++;
+            if (opens == 1)
+            {
+                throw new IOException("The volume is not mounted yet.");
+            }
+
+            return new LiteDatabase(new MemoryStream());
+        });
+
+        Assert.Throws<IOException>(() => store.CheckWritable());
+
+        store.CheckWritable();
+        store.Put("entries", "k-1", JsonNode.Parse("1"));
+
+        Assert.True(store.TryGet("entries", "k-1", out var value));
+        Assert.Equal(1, value!.GetValue<long>());
+        Assert.Equal(2, opens);
+    }
+
+    [Fact]
+    public void Put_FileThatCannotBeOpened_SucceedsOnceTheFileCanBeOpened()
+    {
+        // Real file: the path is a directory first, so the open fails; once the directory is gone the next call opens
+        // the file and writes.
+        Directory.CreateDirectory(FilePath);
+        var store = CreateStore();
+        Assert.ThrowsAny<Exception>(() => store.Put("entries", "k-1", JsonValue.Create(1)));
+
+        Directory.Delete(FilePath);
+        store.Put("entries", "k-1", JsonNode.Parse("2"));
+
+        Assert.True(store.TryGet("entries", "k-1", out var value));
+        Assert.Equal(2, value!.GetValue<long>());
+    }
+
+    [Fact]
     public void Put_AfterDispose_Throws()
     {
         var store = CreateStore();

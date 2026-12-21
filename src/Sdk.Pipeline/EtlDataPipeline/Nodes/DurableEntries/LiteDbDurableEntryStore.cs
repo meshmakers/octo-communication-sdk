@@ -50,8 +50,9 @@ internal sealed partial class LiteDbDurableEntryStore : IDurableEntryStore, IDis
     private const string ValueField = "value";
     private const string SequenceField = "seq";
 
-    private readonly Lazy<LiteDatabase> _database;
+    private readonly Func<LiteDatabase> _open;
     private readonly Lock _writeLock = new();
+    private LiteDatabase? _database;
     private bool _disposed;
 
     public LiteDbDurableEntryStore(IOptions<DurableEntryStoreOptions> options)
@@ -64,7 +65,7 @@ internal sealed partial class LiteDbDurableEntryStore : IDurableEntryStore, IDis
                 nameof(options));
         }
 
-        _database = new Lazy<LiteDatabase>(() => Open(filePath), LazyThreadSafetyMode.ExecutionAndPublication);
+        _open = () => Open(filePath);
     }
 
     /// <summary>
@@ -72,7 +73,7 @@ internal sealed partial class LiteDbDurableEntryStore : IDurableEntryStore, IDis
     /// </summary>
     internal LiteDbDurableEntryStore(Func<LiteDatabase> open)
     {
-        _database = new Lazy<LiteDatabase>(open, LazyThreadSafetyMode.ExecutionAndPublication);
+        _open = open;
     }
 
     public void Put(string area, string key, JsonNode? value)
@@ -164,17 +165,23 @@ internal sealed partial class LiteDbDurableEntryStore : IDurableEntryStore, IDis
             }
 
             _disposed = true;
-            if (_database.IsValueCreated)
-            {
-                _database.Value.Dispose();
-            }
+            _database?.Dispose();
+            _database = null;
         }
     }
 
+    /// <summary>
+    ///     Returns the open database and opens it on first use. The database is kept only once it opened: a failed open
+    ///     (the volume not mounted yet, the file still locked by the previous process) is thrown to this caller and
+    ///     tried again on the next call, so the store and its readiness recover without a restart.
+    /// </summary>
     private LiteDatabase Database()
     {
-        ObjectDisposedException.ThrowIf(_disposed, this);
-        return _database.Value;
+        lock (_writeLock)
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            return _database ??= _open();
+        }
     }
 
     /// <summary>

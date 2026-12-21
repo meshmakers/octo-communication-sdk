@@ -178,7 +178,11 @@ ignored with a warning. With the switch off none of the services below is regist
   wins. With the switch off both keep their default true.
 - **Readiness**: the health check `AdapterOfflineReadiness` (tag `ready`, never `live`) is healthy when the
   pipelines are registered (the adapter is started from the stored configuration or after a registration) and the
-  durable entry store can be written (`IDurableEntryStore.CheckWritable`). It does not depend on the controller.
+  durable entry store can be written (`IDurableEntryStore.CheckWritable`). It does not depend on the controller. A failed open
+  of the store (volume not mounted yet, file still locked by the previous process) is tried again on the next check,
+  so readiness recovers without a restart. The check proves the store writable, not persistent: set
+  `DurableEntryStore:FilePath` to a file on a persistent volume, as `Adapter:OfflineConfigurationFilePath`; the default
+  path lies in the container's writable layer and survives only a restart of the process, not of the container.
 - **Start**: with a stored configuration, `AdapterExecutionService` starts the adapter from it under the
   configuration update lock **before** the hub client starts. The first registration later does not shut down and
   start again: it applies the returned configuration with the selective pipeline update, so unchanged pipelines keep
