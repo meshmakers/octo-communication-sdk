@@ -83,7 +83,8 @@ change did not happen:**
 Test projects: `Sdk.Common.Tests` (unit), `Sdk.Common.Web.Tests` (unit, the HTTP trigger of `Sdk.Common.Web`),
 `Sdk.Common.IntegrationTests`, and
 `Sdk.Common.PipelineParityTests` — the last one enforces the Newtonsoft→System.Text.Json numeric and
-scalar round-trip contract with Newtonsoft as the oracle. The serialization rules themselves live in the
+scalar round-trip contract with Newtonsoft as the oracle. CI runs every test project under `tests/` (a glob in
+`azure-pipelines.yml`), so a new test project needs no pipeline change, only a place in the solution. The serialization rules themselves live in the
 `octo-construction-kit-engine` repository (`octo-construction-kit-engine/docs/ck-schema-and-json-serialization.md`).
 
 ## Before you commit

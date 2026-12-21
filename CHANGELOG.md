@@ -165,6 +165,8 @@ collect under `Unreleased` until the next communication release train.
 
 ### Fixed
 
+- CI now runs every test project under `tests/` instead of only `Sdk.Common.Tests` (AB#11606), so the parity,
+  integration and any later test project can no longer be skipped silently.
 - An adapter registers again within seconds after a controller restart or a tenant update (AB#11572): a
   registration on a dead hub connection is handed back to the reconnect loop at once instead of waiting up to 30 s per
   attempt (70 to 100 s in total before); the in-place back-off is 1 s per attempt. Details:

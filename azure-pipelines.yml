@@ -140,19 +140,26 @@ stages:
               zipAfterPublish: false
               modifyOutputPath: false
           # AB#5097 — the test projects landed with the Phase 3 carve-out, but CI
-          # never executed them. --no-build reuses the assemblies the Build step
-          # produced, so the configuration has to match that step's; DotNetCoreCLI@2
-          # appends "--logger trx --results-directory $(Agent.TempDirectory)" by
-          # itself (publishTestResults defaults to true) and publishes the TRX. Runs
-          # before the Docker/Helm/NuGet steps so a red test blocks the artifacts.
+          # never executed them. AB#11606 — the step named one project, so every
+          # later test project (Sdk.Common.Web.Tests, the parity and integration
+          # tests) was silently skipped. The glob picks up every *Tests.csproj under
+          # tests/, so a new test project is run without touching this file; a
+          # project missing from the solution has no build output and fails loudly
+          # under --no-build instead of being skipped. --no-build reuses the
+          # assemblies the Build step produced, so the configuration has to match
+          # that step's; DotNetCoreCLI@2 appends "--logger trx --results-directory
+          # $(Agent.TempDirectory)" by itself (publishTestResults defaults to true)
+          # and publishes the TRX. Runs before the Docker/Helm/NuGet steps so a red
+          # test blocks the artifacts.
           - task: DotNetCoreCLI@2
             retryCountOnTaskFailure: 2
-            displayName: 'Test (Sdk.Common.Tests)'
+            displayName: 'Test'
             inputs:
               command: 'test'
-              projects: 'tests/Sdk.Common.Tests/Sdk.Common.Tests.csproj'
+              projects: |
+                tests/**/*Tests.csproj
               arguments: '--no-build --configuration $(buildConfiguration) /p:OctoNugetPrivateServer=$(nugetPrivateServer)'
-              testRunTitle: 'Sdk.Common.Tests'
+              testRunTitle: 'CI'
           - template: templates/steps/build-and-push-docker.yml@pipelineTemplates
             parameters:
               publicRegistryServiceConnection: $(DockerRegistryPublicConnection)
