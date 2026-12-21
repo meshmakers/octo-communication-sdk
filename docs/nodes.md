@@ -453,4 +453,7 @@ stale handle, configuration updates while requests are answered), `SiteTokenCall
 cases, withheld header, no principal, refused roles, wrong method), `HttpRouteCorsTests` (preflight and request of a
 listed origin, none configured, other origins, wildcard, unknown method or path, repeated header),
 `LogOnlyHttpRouteAuditTests` (no request value in an audit line), `FromHttpRequestNode2Tests` (route, error mapper,
-dry run, stop, registration defaults, settings from `Adapter:HttpTrigger`, a route with required roles does not start).
+dry run, stop, registration defaults, settings from `Adapter:HttpTrigger`, a route with required roles does not start),
+`EdgeHostWithoutCentreTests` (the real `WebAdapterBuilder` host in-process, the communication controller and the
+identity service on a port nothing listens on: the pipeline starts from the stored configuration of the offline start
+and answers a caller with the site token within a time bound; a caller without it gets 401).
