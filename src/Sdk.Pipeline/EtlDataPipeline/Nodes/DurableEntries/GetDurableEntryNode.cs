@@ -1,5 +1,6 @@
 using System.Text.Json.Nodes;
 using Meshmakers.Octo.Sdk.Common.EtlDataPipeline.Configuration;
+using Meshmakers.Octo.Sdk.Common.Services;
 
 namespace Meshmakers.Octo.Sdk.Common.EtlDataPipeline.Nodes.DurableEntries;
 
@@ -31,12 +32,14 @@ public record GetDurableEntryNodeConfiguration : TargetPathNodeConfiguration
 /// </summary>
 [NodeConfiguration(typeof(GetDurableEntryNodeConfiguration))]
 // ReSharper disable once ClassNeverInstantiated.Global
-public class GetDurableEntryNode(NodeDelegate next, IDurableEntryStore store) : IPipelineNode
+public class GetDurableEntryNode(NodeDelegate next, IDurableEntryStore store, IAdapterTenantScope tenantScope)
+    : IPipelineNode
 {
     /// <inheritdoc />
     public async Task ProcessObjectAsync(IDataContext dataContext, INodeContext nodeContext)
     {
         var c = nodeContext.GetNodeConfiguration<GetDurableEntryNodeConfiguration>();
+        DurableEntryNodeHelper.EnsureDedicatedAdapter(nodeContext, "GetDurableEntry@1", tenantScope);
         DurableEntryNodeHelper.ValidateArea(nodeContext, "GetDurableEntry@1", c.Area);
         var key = DurableEntryNodeHelper.ReadKey(dataContext, nodeContext, "GetDurableEntry@1", c.KeyPath);
 

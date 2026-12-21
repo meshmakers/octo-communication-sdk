@@ -17,7 +17,7 @@ collect under `Unreleased` until the next communication release train.
   values by key in named areas of a local store that survives a restart of the adapter (`IDurableEntryStore`, one
   LiteDB file per adapter, `DurableEntryStore:FilePath`). Every write is one transaction, also over several areas,
   followed by a forced checkpoint; a failed write (a full disk included) fails the node; nothing is deleted before it
-  is confirmed. LiteDB 5 does not guarantee that a commit is flushed to disk. One LiteDB version for every package
+  is confirmed. The store is not separated by tenant, so the nodes refuse to run on a pool member. LiteDB 5 does not guarantee that a commit is flushed to disk. One LiteDB version for every package
   (`OctoLiteDbVersion`, build error `OCTO0002` on another). Details: `docs/nodes.md`.
 
 - Offline start of a dedicated adapter (AB#11572): `Adapter:OfflineStartEnabled` (default off) with

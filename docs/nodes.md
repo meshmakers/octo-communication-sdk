@@ -364,7 +364,8 @@ pipeline schema, the verify-before-store pipeline through the orchestrator).
 `PutDurableEntry@1`, `GetDurableEntry@1`, `ReadDurableEntries@1` and `ConfirmDurableEntry@1` write, read and confirm
 entries of the adapter's local durable store (`IDurableEntryStore`, `Nodes/DurableEntries/`). An entry is a JSON
 value under a key in a named area; it survives a restart of the adapter process. The store belongs to the process, not
-to a tenant, so it is meant for a dedicated (edge) adapter. The storage engine sits behind the interface: nodes and
+to a tenant, so it serves only a dedicated (edge) adapter: on a pool member (`IAdapterTenantScope.IsPoolMember`),
+which runs pipelines of several tenants, the four nodes refuse to run with a configuration error. The storage engine sits behind the interface: nodes and
 hosts see only `IDurableEntryStore` (`Put`, `PutMany`, `TryGet`, `Read`, `Confirm`, `CheckWritable`).
 
 - **Store**: `LiteDbDurableEntryStore`, one LiteDB 5 file per adapter, one shared `LiteDatabase` opened on first use

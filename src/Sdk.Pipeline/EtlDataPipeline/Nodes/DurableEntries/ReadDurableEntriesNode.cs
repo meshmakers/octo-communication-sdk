@@ -40,12 +40,14 @@ public record ReadDurableEntriesNodeConfiguration : TargetPathNodeConfiguration
 /// </summary>
 [NodeConfiguration(typeof(ReadDurableEntriesNodeConfiguration))]
 // ReSharper disable once ClassNeverInstantiated.Global
-public class ReadDurableEntriesNode(NodeDelegate next, IDurableEntryStore store) : IPipelineNode
+public class ReadDurableEntriesNode(NodeDelegate next, IDurableEntryStore store, IAdapterTenantScope tenantScope)
+    : IPipelineNode
 {
     /// <inheritdoc />
     public async Task ProcessObjectAsync(IDataContext dataContext, INodeContext nodeContext)
     {
         var c = nodeContext.GetNodeConfiguration<ReadDurableEntriesNodeConfiguration>();
+        DurableEntryNodeHelper.EnsureDedicatedAdapter(nodeContext, "ReadDurableEntries@1", tenantScope);
         DurableEntryNodeHelper.ValidateArea(nodeContext, "ReadDurableEntries@1", c.Area);
 
         var maxCount = c.MaxCount ?? ReadDurableEntriesNodeConfiguration.DefaultMaxCount;
