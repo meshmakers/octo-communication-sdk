@@ -1,7 +1,10 @@
+using Meshmakers.Octo.Sdk.Common.EtlDataPipeline.Nodes.DurableEntries;
 using Meshmakers.Octo.Sdk.Common.Services;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Diagnostics.HealthChecks;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 using NLog;
 
 namespace Meshmakers.Octo.Sdk.Common.Adapters;
@@ -37,7 +40,25 @@ internal static class AdapterOfflineStartServiceCollectionExtensions
             throw AdapterException.OfflineConfigurationFilePathNotSet();
         }
 
+        if (string.IsNullOrWhiteSpace(startupOptions.OfflineConfigurationKeyFilePath))
+        {
+            throw AdapterException.OfflineConfigurationKeyFilePathNotSet();
+        }
+
         services.TryAddSingleton<IAdapterConfigurationStore, FileAdapterConfigurationStore>();
+
+        // Safe defaults: readiness probe and registration recovery off unless configured explicitly.
+        services.AddSingleton<IPostConfigureOptions<AdapterOptions>, OfflineStartAdapterOptionsDefaults>();
+
+        // Readiness without the controller: pipelines registered and the durable entry store writable.
+        services.AddHealthChecks()
+            .Add(new HealthCheckRegistration(
+                AdapterOfflineReadinessHealthCheck.Name,
+                provider => new AdapterOfflineReadinessHealthCheck(
+                    () => provider.GetRequiredService<AdapterExecutionService>().IsAdapterStarted,
+                    provider.GetRequiredService<IDurableEntryStore>()),
+                HealthStatus.Unhealthy,
+                ["ready"]));
         return services;
     }
 

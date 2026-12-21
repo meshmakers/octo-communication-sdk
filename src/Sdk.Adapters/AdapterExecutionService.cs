@@ -32,6 +32,12 @@ public class AdapterExecutionService : IAdapterHubCallbacks
     // True while the adapter implementation is started. Written under the configuration update lock (except by a stop
     // that gave up waiting for it) and read only when the offline start is switched on.
     private volatile bool _isAdapterStarted;
+
+    /// <summary>
+    ///     True while the adapter implementation, and with it its pipelines, is started: from the stored configuration or
+    ///     after a registration. Read by the readiness check of the offline start.
+    /// </summary>
+    internal bool IsAdapterStarted => _isAdapterStarted;
     private readonly SemaphoreSlim _configurationUpdateLock = new(1, 1);
 
     // Captured once per process. Used on fresh startup to tell the controller which of this

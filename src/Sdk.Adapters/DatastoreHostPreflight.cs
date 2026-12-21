@@ -6,8 +6,8 @@ using Microsoft.Extensions.Logging;
 namespace Meshmakers.Octo.Sdk.Common.Adapters;
 
 /// <summary>
-///     Refuses to start an adapter whose configured datastore hostnames do not resolve
-///     (AB#5303 item 4).
+///     Refuses to start an adapter whose configured datastore hostnames do not resolve. In edge mode (offline start
+///     on) it checks only the broker host and never reads the database hosts.
 /// </summary>
 /// <remarks>
 ///     <para>
@@ -40,6 +40,12 @@ public class DatastoreHostPreflight : IHostedService
     /// <summary>Configuration keys checked, in the order an operator would read them.</summary>
     private static readonly string[] HostKeys = ["System:DatabaseHost", "Adapter:BrokerHost"];
 
+    /// <summary>
+    ///     Keys checked in edge mode (offline start on): an edge adapter never touches a central database, so neither
+    ///     <c>System:DatabaseHost</c> nor the stream data host is read.
+    /// </summary>
+    private static readonly string[] EdgeHostKeys = ["Adapter:BrokerHost"];
+
     private const string StreamDataHostKey = "Adapter:StreamDataHost";
     private const string StreamDataEnabledKey = "StreamData:Enabled";
 
@@ -51,9 +57,10 @@ public class DatastoreHostPreflight : IHostedService
     /// <param name="configuration">The configuration the hosts are read from.</param>
     /// <param name="logger">Logger.</param>
     /// <param name="configurationStore">
-    ///     Present when the adapter may start without the communication controller. Each host is then tried once. With a
-    ///     stored configuration the check runs in the background, and one that does not resolve is a warning: offline, the
-    ///     name service can be as unreachable as the hosts.
+    ///     Present when the adapter may start without the communication controller (edge mode). The database hosts are
+    ///     then neither read nor checked, and the broker host is tried once. With a stored configuration the check runs in
+    ///     the background, and a host that does not resolve is a warning: offline, the name service can be as unreachable
+    ///     as the hosts.
     /// </param>
     public DatastoreHostPreflight(IConfiguration configuration, ILogger<DatastoreHostPreflight> logger,
         IAdapterConfigurationStore? configurationStore = null)
@@ -142,12 +149,14 @@ public class DatastoreHostPreflight : IHostedService
 
     private IEnumerable<(string Key, string Host)> CollectTargets()
     {
-        var keys = new List<string>(HostKeys);
+        // Edge mode: no central database key is read at all, so a value left in the chart cannot fail the start.
+        var isEdge = _configurationStore != null;
+        var keys = new List<string>(isEdge ? EdgeHostKeys : HostKeys);
 
         // CrateDB is an opt-in stack (StreamDataInstanceConfiguration.Enabled defaults to false), and
         // the chart renders its host either way. Checking it while the feature is off would fail
         // adapters that never touch it.
-        if (_configuration.GetValue(StreamDataEnabledKey, false))
+        if (!isEdge && _configuration.GetValue(StreamDataEnabledKey, false))
         {
             keys.Add(StreamDataHostKey);
         }

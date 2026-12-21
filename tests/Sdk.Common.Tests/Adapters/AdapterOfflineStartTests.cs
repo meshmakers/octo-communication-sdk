@@ -38,7 +38,8 @@ public class AdapterOfflineStartTests
             AdapterCkTypeId = AdapterCkTypeId,
             CommunicationControllerServicesUri = "https://localhost:5015",
             OfflineStartEnabled = filePath != null,
-            OfflineConfigurationFilePath = filePath
+            OfflineConfigurationFilePath = filePath,
+            OfflineConfigurationKeyFilePath = filePath == null ? null : filePath + ".key"
         };
 
     private static AdapterConfigurationDto Configuration(int pipelineCount = 1) =>
@@ -72,10 +73,28 @@ public class AdapterOfflineStartTests
         }
     }
 
+    /// <summary>Creates the key file of the options with 32 random bytes unless it exists.</summary>
+    private static byte[] EnsureKey(AdapterOptions options)
+    {
+        var keyFilePath = options.OfflineConfigurationKeyFilePath!;
+        if (File.Exists(keyFilePath))
+        {
+            return File.ReadAllBytes(keyFilePath);
+        }
+
+        Directory.CreateDirectory(System.IO.Path.GetDirectoryName(keyFilePath)!);
+        var key = System.Security.Cryptography.RandomNumberGenerator.GetBytes(FileAdapterConfigurationStore.KeyLength);
+        File.WriteAllBytes(keyFilePath, key);
+        return key;
+    }
+
     private static FileAdapterConfigurationStore FileStore(AdapterOptions options,
-        ILogger<FileAdapterConfigurationStore>? logger = null) =>
-        new(Microsoft.Extensions.Options.Options.Create(options),
+        ILogger<FileAdapterConfigurationStore>? logger = null)
+    {
+        EnsureKey(options);
+        return new FileAdapterConfigurationStore(Microsoft.Extensions.Options.Options.Create(options),
             logger ?? NullLogger<FileAdapterConfigurationStore>.Instance);
+    }
 
     [Fact]
     public async Task Store_ASavedConfigurationIsLoadedAgainByANewProcess()
@@ -429,6 +448,96 @@ public class AdapterOfflineStartTests
         await Assert.ThrowsAsync<AdapterException>(() => preflight.StartAsync(TestContext.Current.CancellationToken));
 
         Assert.Equal(3, calls());
+    }
+
+    private sealed class KeyRecordingConfiguration(IConfiguration inner) : IConfiguration
+    {
+        public List<string> ReadKeys { get; } = [];
+
+        public string? this[string key]
+        {
+            get
+            {
+                lock (ReadKeys)
+                {
+                    ReadKeys.Add(key);
+                }
+
+                return inner[key];
+            }
+            set => inner[key] = value;
+        }
+
+        public IConfigurationSection GetSection(string key)
+        {
+            lock (ReadKeys)
+            {
+                ReadKeys.Add(key);
+            }
+
+            return inner.GetSection(key);
+        }
+
+        public IEnumerable<IConfigurationSection> GetChildren() => inner.GetChildren();
+
+        public Microsoft.Extensions.Primitives.IChangeToken GetReloadToken() => inner.GetReloadToken();
+    }
+
+    private static (DatastoreHostPreflight Preflight, KeyRecordingConfiguration Configuration, List<string> Resolved)
+        CentralHostsPreflight(IAdapterConfigurationStore? store)
+    {
+        var configuration = new KeyRecordingConfiguration(new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["System:DatabaseHost"] = "central-db.invalid:27017",
+                ["StreamData:Enabled"] = "true",
+                ["Adapter:StreamDataHost"] = "central-stream.invalid",
+                ["Adapter:BrokerHost"] = "broker.example"
+            })
+            .Build());
+        var resolved = new List<string>();
+        var preflight = new DatastoreHostPreflight(configuration, NullLogger<DatastoreHostPreflight>.Instance, store)
+        {
+            Attempts = 1,
+            RetryDelay = TimeSpan.Zero,
+            ResolveAsync = (host, _) =>
+            {
+                lock (resolved)
+                {
+                    resolved.Add(host);
+                }
+
+                return host.EndsWith(".invalid", StringComparison.Ordinal)
+                    ? throw new InvalidOperationException($"no such host: {host}")
+                    : Task.CompletedTask;
+            }
+        };
+        return (preflight, configuration, resolved);
+    }
+
+    [Fact]
+    public async Task NameCheck_EdgeMode_NeitherReadsNorChecksTheCentralDatabaseHosts()
+    {
+        var (preflight, configuration, resolved) = CentralHostsPreflight(StoreWith(null));
+
+        await preflight.StartAsync(TestContext.Current.CancellationToken);
+
+        Assert.DoesNotContain("System:DatabaseHost", configuration.ReadKeys);
+        Assert.DoesNotContain("Adapter:StreamDataHost", configuration.ReadKeys);
+        Assert.Equal(["broker.example"], resolved);
+    }
+
+    [Fact]
+    public async Task NameCheck_SwitchOff_StillChecksTheDatabaseHost()
+    {
+        var (preflight, configuration, resolved) = CentralHostsPreflight(null);
+
+        var exception =
+            await Assert.ThrowsAsync<AdapterException>(() => preflight.StartAsync(TestContext.Current.CancellationToken));
+
+        Assert.Contains("System:DatabaseHost", configuration.ReadKeys);
+        Assert.Contains("central-db.invalid", resolved);
+        Assert.Contains("System:DatabaseHost", exception.Message);
     }
 
     // ---- Start from the stored configuration and the later registration ----
