@@ -112,9 +112,10 @@ public sealed class PipelineEventRedeliveryTests(RabbitMqFixture broker, ITestOu
     }
 
     [Fact]
-    public async Task Redeploy_RunOutlivesTheStop_FinishedEventIsDeliveredAgainWhenTheConnectionCloses()
+    public async Task Redeploy_RunOutlivesTheStop_FinishedEventIsDeliveredAgainWhenTheProcessEnds()
     {
-        var adapter = await StartAdapterAsync(broker.Host, broker.Port);
+        using var proxy = new CuttableTcpProxy(broker.Host, broker.Port);
+        var adapter = await StartAdapterAsync("127.0.0.1", proxy.Port);
         await RedeployWhileProcessingAsync(adapter, TimeSpan.FromSeconds(45));
         await RunNewEndpointAsync(adapter);
 
@@ -122,8 +123,8 @@ public sealed class PipelineEventRedeliveryTests(RabbitMqFixture broker, ITestOu
         Assert.True(Count("old A done") == 1 && Count("new A") == 0, TraceText);
         Assert.Equal((0, 1), Assert.Single(await broker.GetQueuesAsync(_prefix)).Value);
 
-        Trace("adapter stops");
-        await adapter.DisposeAsync();
+        Trace("process ends");
+        proxy.Cut();
         await using var next = await StartAdapterAsync(broker.Host, broker.Port);
         await RunNewEndpointAsync(next);
 
