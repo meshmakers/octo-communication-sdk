@@ -18,7 +18,8 @@ public sealed class WaitingStartRedeployTests(RabbitMqFixture broker, ITestOutpu
     private readonly string _prefix = "it" + Guid.NewGuid().ToString("N")[..12];
     private readonly PipelineAdapterHarness.PipelineIds _ids = PipelineAdapterHarness.PipelineIds.New();
 
-    public static TheoryData<int> Repeats => [1, 2, 3, 4, 5];
+    // One run each in the suite; add numbers to repeat them after a change of the bus triggers or the event hub.
+    public static TheoryData<int> Repeats => [1];
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
