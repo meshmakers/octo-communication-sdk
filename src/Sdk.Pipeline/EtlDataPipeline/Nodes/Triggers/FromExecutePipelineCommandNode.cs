@@ -15,6 +15,7 @@ namespace Meshmakers.Octo.Sdk.Common.EtlDataPipeline.Nodes.Triggers;
 // the result, not how the command arrived.
 [NodeName("FromExecutePipelineCommand", 1)]
 [NodeExecutionClass(PipelineExecutionClass.Interactive)]
+[NodeRunStartKind(PipelineRunStartKind.Manual)]
 public record FromExecutePipelineCommandNodeConfiguration : TriggerNodeConfiguration;
 
 /// <summary>
@@ -35,6 +36,7 @@ public class FromExecutePipelineCommandNode(IEventHubControl eventHubControl)
         "replica is a hot standby; going shared needs one legacy bridge per pipeline and belongs with the sender " +
         "migration (AB#8105)";
 
+    private readonly CancellationTokenSource _stopping = new();
     private EndpointHandle? _endpointHandle;
 
     /// <inheritdoc />
@@ -74,7 +76,9 @@ public class FromExecutePipelineCommandNode(IEventHubControl eventHubControl)
                         // unconditionally — NOT through ExecuteCommandCallerCarryThrough, which only
                         // writes on UseResolvedCaller — so it is independent of the CallerBindingMode and
                         // of the caller outcome (also when the caller is dropped or the pipeline rejects).
-                        MethodInvocation = message.MethodInvocation
+                        MethodInvocation = message.MethodInvocation,
+                        StartCancellation = _stopping.Token,
+                        RefusalIsAnswered = true
                     };
 
                     // AB#5126: the invoker already holds a token, so carry it through onto the
@@ -106,6 +110,17 @@ public class FromExecutePipelineCommandNode(IEventHubControl eventHubControl)
                     // reported out-of-band via IPipelineExecutionReporter, so completion is awaited here
                     // decoupled from the bus handler — which now acks as soon as execution has started.
                     _ = CompleteExecutionDetachedAsync(context, pipelineExecutionId, message.TenantId);
+                }
+                catch (PipelineRunRefusedException ex)
+                {
+                    // Answered and acknowledged. A rethrow would make the event hub retry the command, and the refused
+                    // run would start seconds later although its caller was told that it does not.
+                    context.NodeContext.Warning("[{TenantId}] {Refusal}", message.TenantId, ex.Message);
+                    await responseFunc(new ExecutePipelineResponse(false, ex.Message, null, null)
+                    {
+                        ErrorCode = ex.ErrorCode,
+                        ActiveExecutionId = ex.ActiveRun?.PipelineExecutionId
+                    });
                 }
                 catch (Exception ex)
                 {
@@ -148,7 +163,10 @@ public class FromExecutePipelineCommandNode(IEventHubControl eventHubControl)
     {
         if (_endpointHandle != null)
         {
-            await _endpointHandle.DisposeAsync();
+            // The stop first, so that no further command arrives, then the end of the waits it would wait for.
+            var stop = _endpointHandle.DisposeAsync().AsTask();
+            await _stopping.CancelAsync();
+            await stop;
         }
     }
 }

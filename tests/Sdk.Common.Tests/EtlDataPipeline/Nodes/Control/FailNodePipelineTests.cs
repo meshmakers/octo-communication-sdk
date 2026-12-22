@@ -160,6 +160,7 @@ public class FailNodePipelineTests
 
         var services = new ServiceCollection();
         services.AddLogging(builder => builder.SetMinimumLevel(LogLevel.Trace));
+        services.AddPipelineRunGuard();
         services.AddSingleton(registryService);
         services.AddSingleton(contextCreator);
         services.AddSingleton(reporter);

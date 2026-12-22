@@ -122,6 +122,15 @@ public sealed class PipelineRegistryService(
             throw PipelineExecutionException.PipelineTriggerMissing(tenantId, pipelineConfiguration.PipelineRtEntityId);
         }
 
+        // Before a surviving registration is replaced: settings that make no sense are refused at deployment.
+        var policyResolver =
+            serviceProvider.GetService(typeof(PipelineRunPolicyResolver)) as PipelineRunPolicyResolver ??
+            new PipelineRunPolicyResolver(new OptInPipelineRunDefaultPolicy());
+        foreach (var trigger in configurationRoot.Triggers)
+        {
+            policyResolver.Resolve(trigger);
+        }
+
         foreach (var deprecatedNode in NodeDeprecationInspector.FindDeprecatedNodes(configurationRoot))
         {
             logger.LogWarning(

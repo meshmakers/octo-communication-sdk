@@ -78,6 +78,7 @@ public sealed class ExecutionReportDelayTests(ITestOutputHelper output)
 
         var services = new ServiceCollection();
         services.AddLogging();
+        services.AddPipelineRunGuard();
         services.AddSingleton(registry);
         services.AddSingleton(orchestrator);
         services.AddSingleton(contextCreator);

@@ -1,5 +1,6 @@
 using Meshmakers.Octo.Communication.Contracts.DataTransferObjects;
 using Meshmakers.Octo.Communication.Contracts.MessageObjects;
+using Meshmakers.Octo.ConstructionKit.Contracts;
 
 namespace Meshmakers.Octo.Sdk.Common.Services;
 
@@ -97,4 +98,23 @@ public class ExecutePipelineOptions(DateTime transactionStartedDateTime)
     ///     </para>
     /// </remarks>
     public ExecutePipelineMethodInvocation? MethodInvocation { get; set; }
+
+    /// <summary>
+    /// Ends the wait of a start that waits for its turn, see <see cref="IPipelineRunGuard" />. The start is then refused
+    /// with <see cref="PipelineRunRefusal.WaitCancelled" /> and the trigger that set the token deals with it. A run that
+    /// has started is not affected, and neither is a start without the <c>concurrency</c> setting.
+    /// </summary>
+    public CancellationToken StartCancellation { get; set; }
+
+    /// <summary>
+    /// The pipeline whose run waits for the result of this one, null when no run does. A start that would wait for a run
+    /// which waits for it is refused at once.
+    /// </summary>
+    public RtEntityId? CallingPipeline { get; set; }
+
+    /// <summary>
+    /// Whether the trigger tells its caller when the start is refused. If not (default), a refused start is reported as
+    /// a failed execution, so that it is not lost silently.
+    /// </summary>
+    public bool RefusalIsAnswered { get; set; }
 }

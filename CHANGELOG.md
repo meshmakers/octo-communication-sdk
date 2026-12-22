@@ -7,6 +7,13 @@ collect under `Unreleased` until the next communication release train.
 
 ### Added
 
+- Runs of a pipeline, or of a named group of pipelines of a tenant, can be kept from overlapping (AB#11359): the optional
+  setting `concurrency` on every trigger with `group`, `whenBusy` (`Reject`, `Wait`, `Coalesce`) and `maxWait`. Without it
+  every trigger behaves as before. `FromPipelineDataEvent@1` and `FromExecutePipelineCommand@1` answer or report a refused
+  start with a code (`PIPELINE_RUN_ACTIVE`, `PIPELINE_RUN_WAIT_TIMEOUT`, `PIPELINE_RUN_NESTED`,
+  `PIPELINE_RUN_WAIT_CANCELLED`); an event that waits during a new deployment goes back to its queue. An adapter with its
+  own `ITriggerContext` starts its runs through `IPipelineRunStarter`. Details: `docs/run-concurrency.md`.
+
 - An adapter that does not receive messages from the broker no longer looks healthy (AB#11052): the new health check
   `AdapterMessageEndpoints` (tag `ready`) reports Degraded with the endpoints that are down, and the log has one Error
   `Adapter does not receive messages: ...` per outage and one Info when it is over. `/healthz/ready` still answers 200

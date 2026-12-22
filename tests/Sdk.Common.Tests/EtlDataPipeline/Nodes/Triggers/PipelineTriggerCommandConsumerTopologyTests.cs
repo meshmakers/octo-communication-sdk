@@ -7,6 +7,7 @@ using Meshmakers.Octo.Communication.Contracts.MessageObjects;
 using Meshmakers.Octo.ConstructionKit.Contracts;
 using Meshmakers.Octo.Sdk.Common.EtlDataPipeline;
 using Meshmakers.Octo.Sdk.Common.EtlDataPipeline.Nodes.Triggers;
+using Meshmakers.Octo.Sdk.Common.Services;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 
@@ -67,7 +68,7 @@ public class PipelineTriggerCommandConsumerTopologyTests
                 captured = o)
             .Returns(A.Fake<EndpointHandle>());
 
-        await new FromPipelineDataEventNode(eventHubControl).StartAsync(CreateTriggerContext());
+        await CreateDataEventNode(eventHubControl).StartAsync(CreateTriggerContext());
 
         AssertExclusiveByDesign(captured, FromPipelineDataEventNode.CommandExclusiveByDesignReason);
         A.CallTo(() => eventHubControl.RegisterCommandConsumer<PipelineDataCommandRequest>(
@@ -106,7 +107,7 @@ public class PipelineTriggerCommandConsumerTopologyTests
             $"{InstancePrefix}-pipelinedatacommand-{context.TenantId.ToLower()}-dataflow-" +
             $"{context.DataFlowRtId.ToString()!.ToLower()}-pipeline-{context.PipelineRtEntityId.RtId.ToString()!.ToLower()}";
 
-        await new FromPipelineDataEventNode(harness.EventHubControl).StartAsync(context);
+        await CreateDataEventNode(harness.EventHubControl).StartAsync(context);
 
         Assert.Contains(expectedCommandQueue, harness.ConnectedQueues);
         Assert.DoesNotContain(harness.ConnectedQueues, q => q.Contains("::shared", StringComparison.Ordinal));
@@ -211,5 +212,11 @@ public class PipelineTriggerCommandConsumerTopologyTests
             public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
                 Func<TState, Exception?, string> formatter) => entries.Enqueue((logLevel, formatter(state, exception)));
         }
+    }
+
+    private static FromPipelineDataEventNode CreateDataEventNode(IEventHubControl eventHubControl)
+    {
+        return new FromPipelineDataEventNode(eventHubControl, A.Fake<IDistributionEventHubService>(),
+            new PipelineRunPolicyResolver(new OptInPipelineRunDefaultPolicy()), A.Fake<IPipelineRunStarter>());
     }
 }

@@ -30,4 +30,11 @@ public record TriggerNodeConfiguration : NodeConfiguration, ITriggerNodeConfigur
     /// </remarks>
     [PropertyGroup("Security", 90)]
     public CallerBindingMode CallerBinding { get; set; } = CallerBindingMode.AnonymousAllowed;
+
+    /// <summary>
+    ///     Keeps runs of this pipeline, or of a named group of pipelines of the tenant, from overlapping. Without it this
+    ///     trigger starts its runs independently of the active ones.
+    /// </summary>
+    [PropertyGroup("Execution", 80)]
+    public TriggerConcurrencyConfiguration? Concurrency { get; set; }
 }

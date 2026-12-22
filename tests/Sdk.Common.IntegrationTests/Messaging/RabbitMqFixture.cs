@@ -39,4 +39,20 @@ public sealed class RabbitMqFixture : IAsyncLifetime
             .Where(parts => parts.Length == 3 && parts[0].Contains(namePart, StringComparison.OrdinalIgnoreCase))
             .ToDictionary(parts => parts[0], parts => (int.Parse(parts[1]), int.Parse(parts[2])));
     }
+
+    /// <summary>
+    ///     From now on the broker refuses messages to the queue while one is ready in it.
+    /// </summary>
+    public async Task RefuseMessagesAsync(string queue)
+    {
+        var result = await _container.ExecAsync(
+        [
+            "rabbitmqctl", "-q", "set_policy", "--apply-to", "queues", "refuse-" + Guid.NewGuid().ToString("N"),
+            "^" + queue + "$", """{"max-length":1,"overflow":"reject-publish"}"""
+        ]);
+        if (result.ExitCode != 0)
+        {
+            throw new InvalidOperationException($"rabbitmqctl failed: {result.Stderr}");
+        }
+    }
 }

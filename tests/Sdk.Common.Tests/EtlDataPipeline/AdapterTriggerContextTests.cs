@@ -34,6 +34,7 @@ public class AdapterTriggerContextTests
 
         var services = new ServiceCollection();
         services.AddLogging(b => b.SetMinimumLevel(LogLevel.Trace));
+        services.AddPipelineRunGuard();
         services.AddSingleton(_pipelineRegistryService);
         services.AddSingleton(_etlDataOrchestrator);
         services.AddSingleton(_contextCreatorService);
@@ -185,6 +186,7 @@ public class AdapterTriggerContextTests
         // like it drops the execution reports.
         var services = new ServiceCollection();
         services.AddLogging();
+        services.AddPipelineRunGuard();
         services.AddSingleton(_pipelineRegistryService);
         services.AddSingleton(_etlDataOrchestrator);
         services.AddSingleton(_contextCreatorService);
@@ -345,6 +347,7 @@ public class AdapterTriggerContextTests
 
         var services = new ServiceCollection();
         services.AddLogging();
+        services.AddPipelineRunGuard();
         services.AddSingleton(_pipelineRegistryService);
         services.AddSingleton(_etlDataOrchestrator);
         services.AddSingleton(_contextCreatorService);

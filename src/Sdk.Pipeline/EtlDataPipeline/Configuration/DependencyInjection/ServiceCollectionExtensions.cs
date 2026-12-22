@@ -94,6 +94,21 @@ public static class ServiceCollectionExtensions
     }
     
     /// <summary>
+    /// Adds what keeps runs apart whose triggers carry the <c>concurrency</c> setting: one guard per process. Part of
+    /// <see cref="AddDataPipeline" />.
+    /// </summary>
+    /// <param name="services">The service collection</param>
+    /// <returns>The service collection</returns>
+    public static IServiceCollection AddPipelineRunGuard(this IServiceCollection services)
+    {
+        services.TryAddSingleton<IPipelineRunDefaultPolicy, OptInPipelineRunDefaultPolicy>();
+        services.TryAddSingleton<PipelineRunPolicyResolver>();
+        services.TryAddSingleton<IPipelineRunGuard, PipelineRunGuard>();
+        services.TryAddSingleton<IPipelineRunStarter, PipelineRunStarter>();
+        return services;
+    }
+
+    /// <summary>
     /// Adds ETL pipeline services
     /// </summary>
     /// <returns></returns>
@@ -130,6 +145,9 @@ public static class ServiceCollectionExtensions
         services.TryAddSingleton<IDurableEntryStore, LiteDbDurableEntryStore>();
 
         services.AddSingleton<IContextCreatorService, DefaultContextCreatorService>();
+
+        services.AddPipelineRunGuard();
+
         // AB#5231: the send-path wake gate of ToPipelineDataEvent@1. The default asks nobody; an
         // adapter with a controller connection replaces it with the hub-backed waker.
         services.TryAddSingleton<IPipelineDataEventTargetWaker, NoPipelineDataEventTargetWaker>();

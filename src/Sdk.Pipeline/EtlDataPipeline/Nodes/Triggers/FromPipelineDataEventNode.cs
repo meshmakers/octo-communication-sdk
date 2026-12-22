@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Meshmakers.Octo.Common.DistributionEventHub.Services;
@@ -31,9 +32,36 @@ public record FromPipelineDataEventNodeConfiguration : TriggerNodeConfiguration;
 
 [NodeConfiguration(typeof(FromPipelineDataEventNodeConfiguration))]
 // ReSharper disable once ClassNeverInstantiated.Global
-internal class FromPipelineDataEventNode(IEventHubControl eventHubControl)
+internal class FromPipelineDataEventNode(
+    IEventHubControl eventHubControl,
+    IDistributionEventHubService distributionEventHubService,
+    PipelineRunPolicyResolver policyResolver,
+    IPipelineRunStarter pipelineRunStarter)
     : ITriggerPipelineNode
 {
+    /// <summary>
+    /// An event that waits for its run stays unacknowledged. One at a time, so that the others stay in the durable queue
+    /// instead of waiting unacknowledged behind it, past the time the broker allows.
+    /// </summary>
+    private static readonly RoutedEventConsumerOptions OneAtATime = new() { PrefetchCount = 1, ConcurrentMessageLimit = 1 };
+
+    /// <summary>
+    /// How long sending an event back is tried. Together with the retries of the event hub (21 s) below the 30 s an
+    /// endpoint gets to stop.
+    /// </summary>
+    internal static readonly TimeSpan SendBackTimeout = TimeSpan.FromSeconds(5);
+
+    private static readonly TimeSpan SendBackRetryDelay = TimeSpan.FromMilliseconds(500);
+
+    /// <summary>
+    /// Pause before an event goes back that arrived after the stop began, so that it does not circle at full speed.
+    /// </summary>
+    private static readonly TimeSpan StoppingPause = TimeSpan.FromMilliseconds(100);
+
+    private readonly CancellationTokenSource _stopping = new();
+    private readonly ConcurrentDictionary<PipelineDataReceived, bool> _notSentBack =
+        new(ReferenceEqualityComparer.Instance);
+
     /// <summary>
     /// Why the pipeline-data command consumer (AwaitResult callers) stays exclusive (AB#8105, option from AB#8363).
     /// Logged by the event hub at registration (Debug) and listed in the octo-distributedEventHub CLAUDE.md audit table.
@@ -56,26 +84,13 @@ internal class FromPipelineDataEventNode(IEventHubControl eventHubControl)
         // wakes the target (IPipelineDataEventTargetWaker) so somebody comes to consume it.
         var queueName = PipelineDataEventAddresses.QueueName(context.TenantId, context.PipelineRtEntityId.RtId);
 
-        _endpointHandle = eventHubControl.RegisterRoutedEventConsumer<PipelineDataReceived>(queueName,
-            async message =>
-            {
-                if (message.Value == null)
-                {
-                    context.NodeContext.Warning("Received message with null value");
-                    return;
-                }
-
-                try
-                {
-                    var input = JsonNode.Parse(message.Value);
-                    await context.ExecuteAsync(new ExecutePipelineOptions(message.TransactionStartedDateTime)
-                        { ExternalReceivedDateTime = message.ExternalReceivedDateTime }, input);
-                }
-                catch (Exception ex)
-                {
-                    context.NodeContext.PipelineRunFailure(ex, "Pipeline execution failed for pipeline data event");
-                }
-            });
+        var mode = policyResolver
+            .Resolve(context.NodeContext.GetNodeConfiguration<FromPipelineDataEventNodeConfiguration>()).Mode;
+        _endpointHandle = mode == PipelineRunMode.Wait
+            ? eventHubControl.RegisterRoutedEventConsumer<PipelineDataReceived>(queueName,
+                (message, _) => HandleEventAsync(context, message, true), OneAtATime)
+            : eventHubControl.RegisterRoutedEventConsumer<PipelineDataReceived>(queueName,
+                message => HandleEventAsync(context, message, mode != PipelineRunMode.Parallel));
 
         // Command consumer (for AwaitResult callers). Exclusive by design (AB#8105): exactly one process owns this
         // pipeline's command address. The address is per pipeline, ToPipelineDataEvent sends with the classic
@@ -100,7 +115,14 @@ internal class FromPipelineDataEventNode(IEventHubControl eventHubControl)
 
                         var result = await context.ExecuteAsync(
                             new ExecutePipelineOptions(message.TransactionStartedDateTime)
-                                { ExternalReceivedDateTime = message.ExternalReceivedDateTime }, input);
+                            {
+                                ExternalReceivedDateTime = message.ExternalReceivedDateTime,
+                                // Not sent back like an event: the queue of the command ends with its endpoint, and
+                                // the address of the reply would be lost. The caller is told that nothing ran.
+                                StartCancellation = _stopping.Token,
+                                RefusalIsAnswered = true,
+                                CallingPipeline = message.PipelineRtEntityId
+                            }, input);
 
                         var serializedResult = result != null
                             ? JsonSerializer.Serialize(result, SystemTextJsonOptions.Default)
@@ -124,16 +146,93 @@ internal class FromPipelineDataEventNode(IEventHubControl eventHubControl)
         return Task.CompletedTask;
     }
 
-    public async Task StopAsync(ITriggerContext context)
+    /// <summary>
+    /// Runs the pipeline for one event and acknowledges it by returning.
+    /// </summary>
+    private async Task HandleEventAsync(ITriggerContext context, PipelineDataReceived message, bool isGuarded)
     {
-        if (_endpointHandle != null)
+        if (message.Value == null)
         {
-            await _endpointHandle.DisposeAsync();
+            context.NodeContext.Warning("Received message with null value");
+            return;
         }
 
-        if (_commandEndpointHandle != null)
+        var options = new ExecutePipelineOptions(message.TransactionStartedDateTime)
+            { ExternalReceivedDateTime = message.ExternalReceivedDateTime };
+        if (isGuarded)
         {
-            await _commandEndpointHandle.DisposeAsync();
+            options.StartCancellation = _stopping.Token;
+            if (_stopping.IsCancellationRequested)
+            {
+                await Task.Delay(StoppingPause);
+            }
         }
+
+        try
+        {
+            var input = JsonNode.Parse(message.Value);
+            await context.ExecuteAsync(options, input);
+        }
+        catch (PipelineRunRefusedException ex) when (ex.Refusal == PipelineRunRefusal.WaitCancelled)
+        {
+            await SendBackAsync(context, options, message);
+        }
+        catch (Exception ex)
+        {
+            context.NodeContext.PipelineRunFailure(ex, "Pipeline execution failed for pipeline data event");
+        }
+    }
+
+    /// <summary>
+    /// Puts an event that did not run back into its queue, for the endpoint of the new deployment. Returns, and thereby
+    /// acknowledges the delivery, only after the broker has confirmed the new message.
+    /// </summary>
+    /// <remarks>
+    /// Throwing the cancellation instead would not bring the event back: the event hub retries every exception in this
+    /// process and then moves the event to the error queue. That is what is left when the event cannot be sent back.
+    /// </remarks>
+    private async Task SendBackAsync(ITriggerContext context, ExecutePipelineOptions options, PipelineDataReceived message)
+    {
+        if (_notSentBack.ContainsKey(message))
+        {
+            // A retry of the event hub after the failure below, which is reported already.
+            throw new PipelineExecutionException("The pipeline data event could not be sent back to its queue.");
+        }
+
+        var address = PipelineDataEventAddresses.QueueAddress(context.TenantId, context.PipelineRtEntityId.RtId);
+        using var timeout = new CancellationTokenSource(SendBackTimeout);
+        while (true)
+        {
+            try
+            {
+                // The outer task ends when the message is handed over, the inner one when the broker has confirmed it.
+                await await distributionEventHubService.SendAsync(address, message, timeout.Token);
+                context.NodeContext.Info("The pipeline is stopping: a waiting pipeline data event was sent back to its queue");
+                return;
+            }
+            catch (Exception) when (!timeout.IsCancellationRequested)
+            {
+                await Task.Delay(SendBackRetryDelay);
+            }
+            catch (Exception ex)
+            {
+                _notSentBack.TryAdd(message, true);
+                var failure = new PipelineExecutionException(
+                    "The pipeline is stopping and a waiting pipeline data event could not be sent back to its queue. It did not run; it is in the error queue, unless the broker delivers it again.",
+                    ex);
+                context.NodeContext.Error(failure, "Pipeline data event not sent back");
+                await pipelineRunStarter.ReportNotStartedAsync(context, options, Guid.NewGuid(), failure);
+                throw failure;
+            }
+        }
+    }
+
+    public async Task StopAsync(ITriggerContext context)
+    {
+        // Both stops first, so that no further event is taken, then the end of the waits they would wait for.
+        var stops = new[] { _endpointHandle, _commandEndpointHandle }
+            .OfType<EndpointHandle>().Select(h => h.DisposeAsync().AsTask()).ToArray();
+        await _stopping.CancelAsync();
+        await Task.WhenAll(stops);
     }
 }

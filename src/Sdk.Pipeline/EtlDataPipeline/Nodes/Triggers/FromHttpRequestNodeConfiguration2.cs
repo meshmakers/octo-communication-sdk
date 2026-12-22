@@ -20,6 +20,7 @@ namespace Meshmakers.Octo.Sdk.Common.EtlDataPipeline.Nodes.Triggers;
 // is waiting for; it must not queue behind batch work.
 [NodeName("FromHttpRequest", 2)]
 [NodeExecutionClass(PipelineExecutionClass.Interactive)]
+[NodeRunStartKind(PipelineRunStartKind.HttpRequest)]
 public record FromHttpRequestNodeConfiguration2 : TriggerNodeConfiguration
 {
     /// <summary>

@@ -22,10 +22,18 @@ internal class AdapterTriggerContext(
     private readonly IPipelineRegistryService _pipelineRegistryService = serviceProvider.GetRequiredService<IPipelineRegistryService>();
     private readonly IEtlDataOrchestrator _etlDataOrchestrator = serviceProvider.GetRequiredService<IEtlDataOrchestrator>();
     private readonly IContextCreatorService _contextCreatorService = serviceProvider.GetRequiredService<IContextCreatorService>();
+    private readonly IPipelineRunStarter _pipelineRunStarter = serviceProvider.GetRequiredService<IPipelineRunStarter>();
     private readonly IPipelineExecutionReporter? _executionReporter = serviceProvider.GetService<IPipelineExecutionReporter>();
 
     /// <inheritdoc />
-    public override async Task<Guid> StartExecutePipelineAsync(ExecutePipelineOptions executePipelineOptions, object? value = null)
+    public override Task<Guid> StartExecutePipelineAsync(ExecutePipelineOptions executePipelineOptions, object? value = null)
+    {
+        return _pipelineRunStarter.StartAsync(this, executePipelineOptions,
+            (pipelineExecutionId, slot) => StartRunAsync(pipelineExecutionId, slot, executePipelineOptions, value));
+    }
+
+    private async Task StartRunAsync(Guid pipelineExecutionId, IPipelineRunSlot slot,
+        ExecutePipelineOptions executePipelineOptions, object? value)
     {
         if (!_pipelineRegistryService.TryGetPipelineRegistration(TenantId, PipelineRtEntityId,
                 // ReSharper disable once ConditionIsAlwaysTrueOrFalseAccordingToNullableAPIContract
@@ -35,7 +43,6 @@ internal class AdapterTriggerContext(
             throw PipelineExecutionException.PipelineNotFound(TenantId, PipelineRtEntityId);
         }
 
-        var pipelineExecutionId = Guid.NewGuid();
         _logger.LogDebug("[{TenantId}] Running pipeline for pipeline {PipelineRtEntityId} as run with execution id {PipelineExecutionId}", TenantId,
             PipelineRtEntityId, pipelineExecutionId);
 
@@ -100,16 +107,20 @@ internal class AdapterTriggerContext(
 
         Task<object?> task = Task.Run(async () =>
         {
-            var r = await _etlDataOrchestrator.ExecutePipelineAsync(
-                pipelineRegistration.NodeDefinitionRoot,
-                etlContext, debugger, value, executionMode);
-
-            return r;
+            try
+            {
+                return await _etlDataOrchestrator.ExecutePipelineAsync(
+                    pipelineRegistration.NodeDefinitionRoot,
+                    etlContext, debugger, value, executionMode);
+            }
+            finally
+            {
+                // Part of the run, so that whoever awaits its end can start the next one.
+                slot.Dispose();
+            }
         });
         var execution = pipelineRegistration.RegisterExecution(pipelineExecutionId, startedDateTime, task);
         execution.Properties["EtlContext"] = etlContext;
-
-        return pipelineExecutionId;
     }
 
     /// <summary>

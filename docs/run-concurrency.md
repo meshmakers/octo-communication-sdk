@@ -1,0 +1,100 @@
+---
+description: The concurrency setting of a trigger - run guard, waiting starts, what a refused start becomes, and what happens on a new deployment.
+applies_to: src/Sdk.Pipeline/Services/*PipelineRun*.cs, src/Sdk.Pipeline/EtlDataPipeline/Configuration/{TriggerConcurrencyConfiguration,NodeRunStartKindAttribute,TriggerNodeConfiguration}.cs, src/Sdk.Pipeline/EtlDataPipeline/AdapterTriggerContext.cs, src/Sdk.Pipeline/EtlDataPipeline/Nodes/Triggers/**
+---
+
+# Keeping runs apart
+
+`concurrency` on any trigger (`TriggerNodeConfiguration`) keeps the runs of a pipeline, or of a named group of pipelines of
+one tenant, from overlapping. It is **opt-in**: without it a trigger starts its runs independently of the active ones.
+
+```yaml
+triggers:
+  - type: FromPipelineDataEvent@1
+    concurrency:
+      group: billing     # optional; without it the setting covers the pipeline itself
+      whenBusy: Wait     # required: Reject, Wait or Coalesce
+      maxWait: 00:05:00  # optional, only with Wait
+```
+
+Use it for a pipeline that reads the state, checks it and then writes. It does not replace reading the state: the run that
+waited has to read what the run before it wrote, so read after the start, not from the input.
+
+## The setting
+
+`PipelineRunPolicyResolver` turns the settings of a trigger into one `PipelineRunPolicy`; the guard knows only that.
+`PipelineRegistryService` resolves every trigger when a pipeline is registered, so a setting that makes no sense is a
+deployment error:
+
+- `whenBusy` is missing (the error names the three values), or `group` is an empty text. Leave `group` out to cover the
+  pipeline itself; YAML reads a `group:` without a value as left out.
+- `maxWait` without `Wait`, zero, negative or above the upper bound. Default and upper bound: HTTP request 30 s and 30 s,
+  manual run 20 s and 20 s, every other trigger 10 min and 20 min.
+- `Coalesce` on a trigger that is not scheduled: the input of a start would be lost.
+- `concurrency` together with `allowConcurrentExecution: true` (`IAllowConcurrentExecutionConfiguration`).
+
+A trigger declares with `[NodeRunStartKind(...)]` on its configuration record how its runs come about; without the
+attribute it is `Event`. The rule of a trigger without the setting comes from `IPipelineRunDefaultPolicy`, the one place to
+change when a kind of trigger is to be protected without it.
+
+## The guard
+
+`IPipelineRunGuard`, one per process. A run occupies its **pipeline and its group**, both taken in one step, so a run of a
+group also keeps other guarded runs of its own pipeline from starting, and two starts with crossing keys cannot deadlock.
+Group names are trimmed and compared without regard to case. Tenants never affect each other.
+
+- **Every run is registered**, also one without the setting. It never waits, but a guarded start sees it. A pipeline with
+  several triggers should carry the setting on all of them: a start without it overlaps.
+- **Waiting starts go in the order of their arrival.** A new start never overtakes a waiting one it shares a key with, and
+  `Reject` also refuses while others wait.
+- **A slot is released by the end of the run and by nothing else.** There is no expiry, because an expired slot would allow
+  the overlap. A run that hangs holds its slot until the adapter restarts; the guard logs a warning every 15 minutes.
+- **`Coalesce`**: all starts during an active run become one run after it. A restart of the adapter loses the noted run
+  until the next tick; a new deployment does not.
+- **Nested runs**: a start whose caller waits for the result (`ToPipelineDataEvent@1` with `awaitResult`) and which would
+  have to wait for that caller is refused at once. A cycle over several pipelines or over HTTP is not recognised; the
+  longest wait ends it.
+- Dry runs neither wait nor keep others waiting.
+
+Limits: the guard lives in the adapter process. Several replicas of one adapter and different adapters do not share it, a
+restart releases it, and a run on an adapter pool does not pass it.
+
+## Starting a run
+
+Every `ITriggerContext` implementation starts its runs through `IPipelineRunStarter.StartAsync`. The task of the run
+disposes the slot as its last step. `PipelineRunContractTests` holds what an implementation has to keep; a repository with a
+trigger context of its own runs a copy of it.
+
+A start that does not become a run throws `PipelineRunRefusedException`. Its message starts with the code:
+
+| Code | Meaning |
+|---|---|
+| `PIPELINE_RUN_ACTIVE` | `Reject`, and a run is active or waiting; names the active run and since when |
+| `PIPELINE_RUN_WAIT_TIMEOUT` | `maxWait` is over |
+| `PIPELINE_RUN_NESTED` | it would wait for a run that waits for it |
+| `PIPELINE_RUN_WAIT_CANCELLED` | the wait was ended by a new deployment or the stop of the adapter; nothing ran, start again |
+
+A trigger that answers its caller sets `ExecutePipelineOptions.RefusalIsAnswered`. Otherwise the refused start is reported
+as a failed execution, so that it is visible. A bus trigger answers a refusal and **returns**: the event hub retries every
+exception after 1, 5 and 15 seconds, and the refused run would start after all.
+
+## Waiting starts and a new deployment
+
+A bus trigger passes a token in `ExecutePipelineOptions.StartCancellation` and cancels it in `StopAsync`, after it has begun
+to stop its endpoints. Otherwise the stop would wait up to 30 seconds for the waiting start. A run that has begun is not
+affected.
+
+- **Manual run and awaited command**: the caller gets `PIPELINE_RUN_WAIT_CANCELLED` at once. If the process ends hard, no
+  answer can come and the timeout of the caller applies.
+- **Pipeline data event**: the trigger sends the event back to its own queue and acknowledges it after the broker has
+  confirmed the new message. The new deployment runs it. Delivery is **at least once**, and the order among waiting events
+  can change. If the event cannot be sent back within 5 seconds, a failed execution is reported and the event ends in the
+  error queue. If the process ends hard, the broker delivers waiting and running events again.
+
+Throwing the cancellation out of the handler would not bring the event back: the event hub retries it in the same process
+and then moves it to the error queue.
+
+With `Wait`, `FromPipelineDataEvent@1` takes one event at a time; the others stay in the durable queue. An event is
+acknowledged after its run, and the broker takes an unacknowledged one back after 30 minutes, so wait and run together have
+to stay below that. A pipeline that runs longer than about 10 minutes must not rely on the full 20 minutes of `maxWait`. For
+an awaited command choose `maxWait` below the timeout of the caller: a caller that has given up does not end the wait.
