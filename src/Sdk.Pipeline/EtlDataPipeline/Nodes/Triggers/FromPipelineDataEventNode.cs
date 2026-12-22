@@ -218,7 +218,7 @@ internal class FromPipelineDataEventNode(
             {
                 _notSentBack.TryAdd(message, true);
                 var failure = new PipelineExecutionException(
-                    "The pipeline is stopping and a waiting pipeline data event could not be sent back to its queue. It did not run; it is in the error queue, unless the broker delivers it again.",
+                    "The pipeline is stopping and a waiting pipeline data event could not be sent back to its queue: the broker did not confirm it. This start did not run. The event is kept in the error queue; it may still run if the broker has it after all.",
                     ex);
                 context.NodeContext.Error(failure, "Pipeline data event not sent back");
                 await pipelineRunStarter.ReportNotStartedAsync(context, options, Guid.NewGuid(), failure);

@@ -88,8 +88,8 @@ affected.
   answer can come and the timeout of the caller applies.
 - **Pipeline data event**: the trigger sends the event back to its own queue and acknowledges it after the broker has
   confirmed the new message. The new deployment runs it. Delivery is **at least once**, and the order among waiting events
-  can change. If the event cannot be sent back within 5 seconds, a failed execution is reported and the event ends in the
-  error queue. If the process ends hard, the broker delivers waiting and running events again.
+  can change. If the broker does not confirm the event within 5 seconds, a failed execution is reported and the event ends
+  in the error queue; it can still run when the broker got it and only the confirm was late. If the process ends hard, the broker delivers waiting and running events again.
 
 Throwing the cancellation out of the handler would not bring the event back: the event hub retries it in the same process
 and then moves it to the error queue.

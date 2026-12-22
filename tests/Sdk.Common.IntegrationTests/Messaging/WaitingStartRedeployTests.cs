@@ -51,17 +51,42 @@ public sealed class WaitingStartRedeployTests(RabbitMqFixture broker, ITestOutpu
         await adapter.Hub.SendAsync(new Uri("queue:other"), Event("warm-up"), Ct);
 
         proxy.HoldAnswers();
+        var clock = Stopwatch.StartNew();
         var redeploy = adapter.DeployAsync(EventTrigger);
-        await UntilAsync(async () => (await QueueAsync()).Ready == 1, "the event was sent back");
-        await Task.Delay(TimeSpan.FromSeconds(1), Ct);
-        Assert.Equal((1, 1), await QueueAsync());
+        // Both at once: the new message is in the queue, and the old delivery is still open.
+        await UntilAsync(async () => await QueueAsync() == (1, 1), "the event was sent back");
+        var held = clock.Elapsed;
+        proxy.ReleaseAnswers();
+        await redeploy;
+        output.WriteLine($"run {run}: confirm held back for {held.TotalSeconds:F1} s, redeploy {clock.Elapsed.TotalSeconds:F1} s, sent back {adapter.Records.SentBack} time(s), failed runs {adapter.Records.Failures.Count}");
+        busy.Dispose();
+        await UntilQueueIsEmptyAsync();
+        Assert.Equal("\"A\"", Assert.Single(adapter.Records.Runs).Value);
+        // A confirm that comes too late is the next test.
+        Assert.SkipWhen(held > TimeSpan.FromSeconds(4), "The broker was looked at too slowly.");
+        Assert.Equal((1, 0), (adapter.Records.SentBack, adapter.Records.Failures.Count));
+    }
 
+    [Theory]
+    [MemberData(nameof(Repeats))]
+    public async Task Redeploy_ConfirmOfTheBrokerComesTooLate_EventRunsAndAFailedRunIsReported(int run)
+    {
+        using var proxy = new CuttableTcpProxy(broker.Host, broker.Port);
+        await using var adapter = await StartAdapterAsync(proxy);
+        var busy = await StartWaitingEventAsync(adapter, "A");
+
+        proxy.HoldAnswers();
+        var redeploy = adapter.DeployAsync(EventTrigger);
+        await Task.Delay(TimeSpan.FromSeconds(8), Ct);
         proxy.ReleaseAnswers();
         await redeploy;
         busy.Dispose();
         await UntilQueueIsEmptyAsync();
-        Assert.Equal("\"A\"", Assert.Single(adapter.Records.Runs).Value);
-        output.WriteLine($"run {run}: sent back {adapter.Records.SentBack} time(s)");
+
+        // At least once: nobody knows whether the broker has the event, so it is not dropped anywhere.
+        output.WriteLine($"run {run}: runs {adapter.Records.Runs.Count}, failed runs {adapter.Records.Failures.Count}");
+        Assert.NotEmpty(adapter.Records.Runs);
+        Assert.Contains("may still run", Assert.Single(adapter.Records.Failures));
     }
 
     [Theory]
