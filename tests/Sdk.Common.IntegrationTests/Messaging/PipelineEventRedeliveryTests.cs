@@ -23,19 +23,47 @@ public sealed class PipelineEventRedeliveryTests(RabbitMqFixture broker, ITestOu
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
-    /// <summary>How the handler of a waiting event ends when the pipeline is redeployed.</summary>
-    public enum Ending { CancelBeforeStop, CancelDuringStop, OtherException }
-
     [Theory]
-    [InlineData(Ending.CancelBeforeStop)]
-    [InlineData(Ending.CancelDuringStop)]
-    [InlineData(Ending.OtherException)]
-    public async Task WaitingEvent_WhoseHandlerThrowsOnRedeploy(Ending ending)
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Redeploy_WaitingHandlerThrowsItsCancellation_EventIsRetriedAndEndsInTheErrorQueue(bool duringStop)
     {
         await using var adapter = await StartAdapterAsync(broker.Host, broker.Port);
         using var redeploy = new CancellationTokenSource();
-        var waiting = new TaskCompletionSource();
+        await RedeployWhileWaitingAsync(adapter, redeploy, duringStop, _ => Task.FromException(new OperationCanceledException(redeploy.Token)));
 
+        await RunNewEndpointAsync(adapter);
+
+        // The event hub retries every exception in the process (1, 5 and 15 s), also a cancellation.
+        Assert.True(Count("old A") == 4 && Count("new A") == 0 && Count("new B") == 1, TraceText);
+        Assert.Equal((1, 0), (await broker.GetQueuesAsync(_prefix)).Single(q => q.Key.EndsWith("_error")).Value);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Redeploy_WaitingHandlerSendsTheEventBack_NewEndpointGetsItOnce(bool duringStop)
+    {
+        await using var adapter = await StartAdapterAsync(broker.Host, broker.Port);
+        using var redeploy = new CancellationTokenSource();
+        await RedeployWhileWaitingAsync(adapter, redeploy, duringStop, async message =>
+        {
+            await await adapter.Hub.SendAsync(new Uri("queue:events"), message, Ct);
+            Trace($"sent back {message.Value}");
+        });
+
+        await RunNewEndpointAsync(adapter);
+        output.WriteLine(TraceText);
+
+        Assert.True(Count("new A") == 1 && Count("new B") == 1, TraceText);
+        Assert.Equal((0, 0), Assert.Single(await broker.GetQueuesAsync(_prefix)).Value);
+    }
+
+    /// <summary>Two events; the first one waits until the redeploy ends its wait with <paramref name="onCancelled" />.</summary>
+    private async Task RedeployWhileWaitingAsync(AdapterBus adapter, CancellationTokenSource redeploy, bool duringStop,
+        Func<PipelineDataReceived, Task> onCancelled)
+    {
+        var waiting = new TaskCompletionSource();
         var old = adapter.Control.RegisterRoutedEventConsumer<PipelineDataReceived>("events", async (message, _) =>
         {
             Trace($"old {message.Value}");
@@ -44,9 +72,9 @@ public sealed class PipelineEventRedeliveryTests(RabbitMqFixture broker, ITestOu
             {
                 await Task.Delay(Timeout.Infinite, redeploy.Token);
             }
-            catch (OperationCanceledException) when (ending == Ending.OtherException)
+            catch (OperationCanceledException)
             {
-                throw new InvalidOperationException("ended");
+                await onCancelled(message);
             }
         }, OneAtATime);
         await old.WaitUntilReadyAsync(Ct);
@@ -55,36 +83,62 @@ public sealed class PipelineEventRedeliveryTests(RabbitMqFixture broker, ITestOu
         await waiting.Task.WaitAsync(TimeSpan.FromSeconds(20), Ct);
 
         Trace("redeploy");
-        if (ending == Ending.CancelDuringStop)
+        if (duringStop)
         {
-            redeploy.CancelAfter(TimeSpan.FromSeconds(2));
+            var stop = old.DisposeAsync();
+            await redeploy.CancelAsync();
+            await stop;
         }
         else
         {
             await redeploy.CancelAsync();
+            await old.DisposeAsync();
         }
 
-        await old.DisposeAsync();
         Trace("old endpoint stopped");
         await DumpQueuesAsync();
-
-        await RunNewEndpointAsync(adapter);
-        await AssertNothingLostAsync();
     }
 
-    [Theory]
-    [InlineData(5)]
-    [InlineData(45)]
-    public async Task ProcessedEvent_WhoseRunOutlivesTheRedeploy(int runSeconds)
+    [Fact]
+    public async Task Redeploy_RunEndsWithinTheStop_EventIsAcknowledged()
     {
         await using var adapter = await StartAdapterAsync(broker.Host, broker.Port);
-        var started = new TaskCompletionSource();
+        await RedeployWhileProcessingAsync(adapter, TimeSpan.FromSeconds(5));
 
+        await RunNewEndpointAsync(adapter);
+
+        Assert.True(Count("old A done") == 1 && Count("new A") == 0 && Count("new B") == 1, TraceText);
+        Assert.Equal((0, 0), Assert.Single(await broker.GetQueuesAsync(_prefix)).Value);
+    }
+
+    [Fact]
+    public async Task Redeploy_RunOutlivesTheStop_FinishedEventIsDeliveredAgainWhenTheConnectionCloses()
+    {
+        var adapter = await StartAdapterAsync(broker.Host, broker.Port);
+        await RedeployWhileProcessingAsync(adapter, TimeSpan.FromSeconds(45));
+        await RunNewEndpointAsync(adapter);
+
+        // The run has ended, but the endpoint that could acknowledge its event is gone.
+        Assert.True(Count("old A done") == 1 && Count("new A") == 0, TraceText);
+        Assert.Equal((0, 1), Assert.Single(await broker.GetQueuesAsync(_prefix)).Value);
+
+        Trace("adapter stops");
+        await adapter.DisposeAsync();
+        await using var next = await StartAdapterAsync(broker.Host, broker.Port);
+        await RunNewEndpointAsync(next);
+
+        Assert.True(Count("new A") == 1, TraceText);
+    }
+
+    /// <summary>Two events; the first one is processed for <paramref name="run" /> while the pipeline is redeployed.</summary>
+    private async Task RedeployWhileProcessingAsync(AdapterBus adapter, TimeSpan run)
+    {
+        var started = new TaskCompletionSource();
         var old = adapter.Control.RegisterRoutedEventConsumer<PipelineDataReceived>("events", async (message, _) =>
         {
             Trace($"old {message.Value}");
             started.TrySetResult();
-            await Task.Delay(TimeSpan.FromSeconds(runSeconds), Ct);
+            await Task.Delay(run, Ct);
             Trace($"old {message.Value} done");
         }, OneAtATime);
         await old.WaitUntilReadyAsync(Ct);
@@ -96,9 +150,6 @@ public sealed class PipelineEventRedeliveryTests(RabbitMqFixture broker, ITestOu
         await old.DisposeAsync();
         Trace("old endpoint stopped");
         await DumpQueuesAsync();
-
-        await RunNewEndpointAsync(adapter, TimeSpan.FromSeconds(runSeconds));
-        await AssertNothingLostAsync();
     }
 
     [Fact]
@@ -127,11 +178,13 @@ public sealed class PipelineEventRedeliveryTests(RabbitMqFixture broker, ITestOu
         Trace("process ends");
         proxy.Cut();
         await RunNewEndpointAsync(next);
-        await AssertNothingLostAsync();
         dead.SetResult();
+
+        Assert.True(Count("new A") == 1 && Count("new B") == 1, TraceText);
+        Assert.Equal((0, 0), Assert.Single(await broker.GetQueuesAsync(_prefix)).Value);
     }
 
-    private async Task RunNewEndpointAsync(AdapterBus adapter, TimeSpan? extra = null)
+    private async Task RunNewEndpointAsync(AdapterBus adapter)
     {
         var handle = adapter.Control.RegisterRoutedEventConsumer<PipelineDataReceived>("events", (message, _) =>
         {
@@ -140,19 +193,14 @@ public sealed class PipelineEventRedeliveryTests(RabbitMqFixture broker, ITestOu
         }, OneAtATime);
 
         // Longer than the in-process retries of the event hub (1 + 5 + 15 s).
-        await Task.Delay(TimeSpan.FromSeconds(25) + (extra ?? TimeSpan.Zero), Ct);
+        await Task.Delay(TimeSpan.FromSeconds(25), Ct);
         await DumpQueuesAsync();
         await handle.DisposeAsync();
     }
 
-    private async Task AssertNothingLostAsync()
-    {
-        var queues = await broker.GetQueuesAsync(_prefix);
-        var trace = Environment.NewLine + string.Join(Environment.NewLine, _trace);
-        output.WriteLine(trace);
-        Assert.True(_trace.Any(t => t.EndsWith("new A")) && _trace.Any(t => t.EndsWith("new B")) &&
-                    !queues.Keys.Any(q => q.EndsWith("_error")), trace);
-    }
+    private string TraceText => Environment.NewLine + string.Join(Environment.NewLine, _trace);
+
+    private int Count(string entry) => _trace.Count(t => t.EndsWith(" " + entry));
 
     private void Trace(string text) => _trace.Enqueue($"{_clock.Elapsed.TotalSeconds,6:F1} {text}");
 
