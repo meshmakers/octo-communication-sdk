@@ -7,6 +7,13 @@ collect under `Unreleased` until the next communication release train.
 
 ### Added
 
+- A frozen non-web adapter is restarted (AB#11759): `AdapterLivenessHeartbeatService` rewrites the heartbeat file
+  `/tmp/adapter-alive` every 10 s from a thread-pool timer, independent of the communication controller (offline start
+  keeps working), and deletes it on stop; it is the first hosted service of `AdapterBuilder`. Options
+  `Adapter:LivenessHeartbeatEnabled` (default true), `Adapter:LivenessHeartbeatFilePath`,
+  `Adapter:LivenessHeartbeatInterval`. Charts probe the file's age (exec `livenessProbe`). Details:
+  `docs/adapter-liveness.md`.
+
 - An adapter that does not receive messages from the broker no longer looks healthy (AB#11052): the new health check
   `AdapterMessageEndpoints` (tag `ready`) reports Degraded with the endpoints that are down, and the log has one Error
   `Adapter does not receive messages: ...` per outage and one Info when it is over. `/healthz/ready` still answers 200

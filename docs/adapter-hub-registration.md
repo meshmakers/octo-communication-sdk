@@ -84,7 +84,8 @@ the HTTP triggers, which need no broker, would lose their Service endpoint.
 on a broker outage would hit every adapter at once and end running pipelines.
 
 A non-web adapter has no HTTP probe: there the state is visible in the log only, and the health file keeps
-following the controller connection, because its probes may be liveness probes.
+following the controller connection, because its probes may be liveness probes. A liveness probe of a non-web adapter uses the
+heartbeat file instead, which does not depend on the controller (`docs/adapter-liveness.md`, AB#11759).
 
 Tests: `Sdk.Common.Tests/Adapters/MessageEndpointMonitorTests`.
 
