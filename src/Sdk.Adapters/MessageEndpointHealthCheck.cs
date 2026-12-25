@@ -1,5 +1,7 @@
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 
 namespace Meshmakers.Octo.Sdk.Common.Adapters;
 
@@ -35,7 +37,10 @@ public static class MessageEndpointMonitoringExtensions
     /// <param name="services">The services of the adapter host.</param>
     public static IServiceCollection AddMessageEndpointMonitoring(this IServiceCollection services)
     {
-        services.AddSingleton<MessageEndpointMonitor>();
+        services.AddSingleton(provider => new MessageEndpointMonitor(
+            provider.GetRequiredService<ILogger<MessageEndpointMonitor>>(),
+            new QuietHealthCheckService(provider.GetRequiredService<IServiceScopeFactory>(),
+                provider.GetRequiredService<IOptions<HealthCheckServiceOptions>>())));
         services.AddHostedService(provider => provider.GetRequiredService<MessageEndpointMonitor>());
         services.AddHealthChecks()
             .AddCheck<MessageEndpointHealthCheck>(MessageEndpointHealthCheck.Name, HealthStatus.Degraded, ["ready"]);

@@ -212,11 +212,28 @@ public sealed class MessageEndpointMonitorTests
             // The hub keeps trying; the monitor reports what it sees.
         }
 
-        monitor.Evaluate(Start, await monitor.SampleAsync(TestContext.Current.CancellationToken));
-        var started = await monitor.SampleAsync(TestContext.Current.CancellationToken);
-        if (started.Started)
+        try
         {
-            Assert.Equal(HealthStatus.Degraded, (await CheckReadyAsync()).Status);
+            monitor.Evaluate(Start, await monitor.SampleAsync(TestContext.Current.CancellationToken));
+            var started = await monitor.SampleAsync(TestContext.Current.CancellationToken);
+            if (started.Started)
+            {
+                Assert.Equal(HealthStatus.Degraded, (await CheckReadyAsync()).Status);
+            }
+        }
+        finally
+        {
+            // The hub keeps connecting to the closed port; stop it, so that no connection attempt outlives the test
+            // (a retry loop that survives it holds on to the process: a later GC.WaitForPendingFinalizers hung).
+            using var stopTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            try
+            {
+                await provider.GetRequiredService<IEventHubControl>().StopAsync(stopTimeout.Token);
+            }
+            catch (Exception)
+            {
+                // Nothing to stop, or stopping gave up: the provider is disposed next.
+            }
         }
 
         Task<HealthReport> CheckReadyAsync() => healthChecks.CheckHealthAsync(
