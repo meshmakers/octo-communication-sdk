@@ -42,7 +42,7 @@ public class SimulationAdapterService(
             Logger.Info("SimulationPlugService stopping");
 
             // Unregister pipelines first to stop trigger nodes before stopping the bus.
-            // Trigger nodes fire on timers and send MassTransit messages.
+            // Trigger nodes fire on timers and send event hub messages.
             // If the bus is stopped first, running triggers keep sending new messages,
             // preventing the bus from stopping.
             await pipelineRegistryService.UnregisterAllPipelinesAsync(adapterShutdown.TenantId);

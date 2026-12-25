@@ -5,6 +5,16 @@ collect under `Unreleased` until the next communication release train.
 
 ## [Unreleased]
 
+### Changed
+
+- AB#11755: the SDK no longer brings MassTransit along. `MessageEndpointMonitor`, `MessageEndpointHealthCheck`,
+  `PipelineDebuggerException` and `DebugPipelineLogger` use the package `Meshmakers.Octo.Common.DistributionEventHub`, which
+  now runs on Wolverine (events) and RabbitMQ.Client (commands); the wire format and the queue names are unchanged, so adapters
+  on the old and on the new package exchange commands and routed events on one broker. The adapter's endpoint monitor reads
+  the hub's health check `masstransit-bus` (name kept) and still reports a failed start, also after the adapter has stopped the hub; a start that waits for an
+  unreachable broker is judged after the hub's start retries (about 100 s), not after the earlier 30 s grace. A consumer that
+  relied on the transitive MassTransit packages has to reference them itself.
+
 ### Added
 
 - A frozen non-web adapter is restarted (AB#11759): `AdapterLivenessHeartbeatService` rewrites the heartbeat file

@@ -65,8 +65,9 @@ registered, connected and `Online` at the controller, while no cron trigger and 
 arrives. `MessageEndpointMonitor` (wired by `AddMessageEndpointMonitoring()` in both builders, for dedicated
 adapters and pool members) covers that half:
 
-- It observes the bus and samples `IBusControl.CheckHealth()` every 5 s from the requested start of the bus
-  until its stop. An adapter that never starts its bus is not judged.
+- It samples the health check of the event hub (`masstransit-bus`, the name the check keeps for compatibility, AB#11755)
+  every 5 s. An adapter whose event hub is not started is not judged; a start of the hub that failed is (the check
+  reports `StartFailed` and `StartError` in its data).
 - After 30 s without all endpoints receiving it logs **one** Error, `Adapter does not receive messages: {Reason}`,
   with the names of the endpoints, and one Info (`Adapter receives messages again after {Duration}`) at the end.
   Alerts match the Error text: keep it stable.

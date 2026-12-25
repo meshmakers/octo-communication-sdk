@@ -11,7 +11,7 @@ public record AdapterShutdown
     public string TenantId { get; init; } = null!;
 
     /// <summary>
-    ///     Gets or sets whether to stop the event hub (MassTransit bus) during shutdown.
+    ///     Gets or sets whether to stop the event hub (the message bus) during shutdown.
     ///     Set to false for configuration updates where only pipeline re-registration is needed.
     /// </summary>
     public bool StopEventHub { get; init; } = true;
