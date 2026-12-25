@@ -212,9 +212,15 @@ public class AdapterBuilder
             // notification path. Registered as a hosted service BEFORE every other hosted service so
             // its StartAsync (which acquires the first token) completes before the hub connects -
             // hosted services are started sequentially.
-            // AB#5303 item 4 — FIRST of all hosted services, before even the token service: a
+            // AB#5303 item 4 — first after the liveness heartbeat, before even the token service: a
             // workload pointed at datastores that do not exist should say so and stop, not acquire
             // credentials and wait for a lease to discover it.
+            // AB#11759 — the liveness heartbeat goes to index 0, before every other hosted service, also those the
+            // adapter's own configureServices delegate registered earlier: hosted services start in registration
+            // order and stop in reverse, so the heartbeat file exists while the others start (token, hub connect,
+            // offline start) and is removed last. It does not depend on the hub, so an edge adapter running
+            // offline stays alive for the probe.
+            services.Insert(0, ServiceDescriptor.Singleton<IHostedService, AdapterLivenessHeartbeatService>());
             services.AddHostedService<DatastoreHostPreflight>();
 
             // Read by the preflight above, the token service below and the adapter execution service.

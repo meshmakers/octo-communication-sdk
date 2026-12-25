@@ -257,6 +257,27 @@ public class AdapterOptions
     public int MetricsSamplingIntervalSeconds { get; set; } = 10;
 
     /// <summary>
+    ///     Enables <see cref="AdapterLivenessHeartbeatService" /> on a non-web adapter (AB#11759): the heartbeat file
+    ///     <see cref="LivenessHeartbeatFilePath" /> is rewritten every <see cref="LivenessHeartbeatInterval" />,
+    ///     independent of the communication controller, so an exec liveness probe can restart a frozen process.
+    ///     Defaults to true. Environment variable <c>OCTO_ADAPTER__LIVENESSHEARTBEATENABLED</c>.
+    /// </summary>
+    public bool LivenessHeartbeatEnabled { get; set; } = true;
+
+    /// <summary>
+    ///     Path of the liveness heartbeat file. Defaults to <c>/tmp/adapter-alive</c>
+    ///     (<see cref="AdapterLivenessHeartbeatService.DefaultHeartbeatFilePath" />); a chart that changes it must
+    ///     probe the same path.
+    /// </summary>
+    public string? LivenessHeartbeatFilePath { get; set; } = AdapterLivenessHeartbeatService.DefaultHeartbeatFilePath;
+
+    /// <summary>
+    ///     How often the liveness heartbeat file is rewritten. Defaults to 10 seconds; keep it well below the probe's
+    ///     maximum file age (charts default to 120 seconds).
+    /// </summary>
+    public TimeSpan LivenessHeartbeatInterval { get; set; } = TimeSpan.FromSeconds(10);
+
+    /// <summary>
     ///     Makes <c>/healthz/ready</c> report the adapter hub registration (AB#5409). An adapter the
     ///     communication controller cannot reach is not ready: configuration updates, data flow
     ///     deploys and HTTP-activator calls all go nowhere. Defaults to true; set to false only where
