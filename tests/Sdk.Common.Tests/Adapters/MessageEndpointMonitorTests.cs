@@ -130,6 +130,42 @@ public sealed class MessageEndpointMonitorTests
     }
 
     [Fact]
+    public async Task AFailedStartStaysAProblem_WhenTheHubIsStoppedAfterwards()
+    {
+        // The adapter stops the hub after every failed start; the hub forgets the failure with the stop.
+        SetHubCheck(HealthStatus.Unhealthy, "Not ready: starting the event hub failed", new Dictionary<string, object>(),
+            started: false, startError: "InvalidOperationException: ACCESS_REFUSED");
+        _monitor.Evaluate(Start, await _monitor.SampleAsync(TestContext.Current.CancellationToken));
+
+        SetHubCheck(HealthStatus.Unhealthy, "Not ready: the event hub is not started", new Dictionary<string, object>(),
+            started: false);
+        var afterStop = await _monitor.SampleAsync(TestContext.Current.CancellationToken);
+        _monitor.Evaluate(AfterGracePeriod, afterStop);
+
+        Assert.True(afterStop.Started);
+        Assert.Contains("ACCESS_REFUSED", afterStop.Problem, StringComparison.Ordinal);
+        var result = await CheckAsync();
+        Assert.Equal(HealthStatus.Degraded, result.Status);
+        Assert.Contains("ACCESS_REFUSED", result.Description, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task AFailedStartIsForgotten_WhenTheHubStartsLater()
+    {
+        SetHubCheck(HealthStatus.Unhealthy, "Not ready: starting the event hub failed", new Dictionary<string, object>(),
+            started: false, startError: "InvalidOperationException: ACCESS_REFUSED");
+        await _monitor.SampleAsync(TestContext.Current.CancellationToken);
+
+        SetHubCheck(HealthStatus.Healthy, null, new Dictionary<string, object>());
+        Assert.Equal(MessageEndpointMonitor.HubSample.Receiving,
+            await _monitor.SampleAsync(TestContext.Current.CancellationToken));
+
+        SetHubCheck(HealthStatus.Unhealthy, "Not ready: the event hub is not started", new Dictionary<string, object>(),
+            started: false);
+        Assert.False((await _monitor.SampleAsync(TestContext.Current.CancellationToken)).Started);
+    }
+
+    [Fact]
     public async Task AHealthyHubIsReceiving()
     {
         SetHubCheck(HealthStatus.Healthy, null, new Dictionary<string, object>());

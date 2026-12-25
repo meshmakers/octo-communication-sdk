@@ -43,6 +43,7 @@ internal sealed class MessageEndpointMonitor(ILogger<MessageEndpointMonitor> log
     private readonly Lock _lock = new();
     private DateTime? _notReceivingSinceUtc;
     private string? _problem;
+    private string? _startFailure;
 
     /// <summary>How often the event hub is sampled.</summary>
     internal TimeSpan CheckInterval { get; set; } = TimeSpan.FromSeconds(5);
@@ -97,12 +98,28 @@ internal sealed class MessageEndpointMonitor(ILogger<MessageEndpointMonitor> log
             if (entry.Data.TryGetValue("StartFailed", out var startFailed) && startFailed is true)
             {
                 var error = entry.Data.TryGetValue("StartError", out var message) ? message?.ToString() : null;
-                return HubSample.Down($"the event hub could not be started ({error ?? entry.Description})");
+                var failure = $"the event hub could not be started ({error ?? entry.Description})";
+                lock (_lock)
+                {
+                    _startFailure = failure;
+                }
+
+                return HubSample.Down(failure);
             }
 
             if (entry.Data.TryGetValue("Started", out var started) && started is false)
             {
-                return HubSample.NotStarted;
+                // The hub forgets a failed start when it is stopped, and the adapter stops it after every failed start
+                // before it tries again: the failure stays a problem until the hub reports itself as started.
+                lock (_lock)
+                {
+                    return _startFailure != null ? HubSample.Down(_startFailure) : HubSample.NotStarted;
+                }
+            }
+
+            lock (_lock)
+            {
+                _startFailure = null;
             }
 
             return entry.Status == HealthStatus.Healthy
