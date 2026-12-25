@@ -1,0 +1,18 @@
+# AB#11762 - minimal values for tests/chart/test-ca-init.sh: an adapter as the communication operator renders it, with a
+# private root CA (secrets.rootCa), so the chart renders the update-ca-certs init container. All values are dummies.
+tenantId: "meshtest"
+adapterRtId: "11762000000000000000ca01"
+communicationControllerServiceUri: "https://communication.example.test/"
+reportingServiceUri: "https://reporting.example.test/"
+authUri: "https://identity.example.test/"
+serviceAccountClientId: "octo-adapter-sa"
+secrets:
+  rabbitmq: "dummy-rabbitmq"
+  serviceAccountClientSecret: "dummy-client-secret"
+  databaseUser: "dummy-database-user"
+  databaseAdmin: "dummy-database-admin"
+  streamDataPassword: "dummy-streamdata"
+  rootCa: |
+    -----BEGIN CERTIFICATE-----
+    MIIBdummyRootCaForTheRenderTestOnly
+    -----END CERTIFICATE-----

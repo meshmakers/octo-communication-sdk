@@ -172,6 +172,15 @@ collect under `Unreleased` until the next communication release train.
 
 ### Fixed
 
+- The chart `octo-plug-simulation` never starts the adapter with a trust store that lacks the private root CA
+  (AB#11762): the
+  `update-ca-certs` init container runs with `set -eu`, needs no network (no `apk add`; alpine's stock bundle plus
+  `secrets.rootCa`, image pulled `IfNotPresent`) and fails unless the merged bundle holds exactly stock + mounted
+  certificates. Before, an edge box that booted without DNS started the adapter with the stock bundle (TLS
+  PartialChain) until the pod was deleted; now a failure keeps the adapter container from starting and Kubernetes
+  retries the init container with back-off. Same pattern as the octo-mesh-adapter chart. Test:
+  `bash tests/chart/test-ca-init.sh` (helm; docker and openssl for the `--network none` run).
+
 - CI now runs every test project under `tests/` instead of only `Sdk.Common.Tests` (AB#11606), so the parity,
   integration and any later test project can no longer be skipped silently.
 - An adapter registers again within seconds after a controller restart or a tenant update (AB#11572): a
