@@ -181,7 +181,7 @@ public class AdapterExecutionService : IAdapterHubCallbacks
         _logger.Info("AdapterConfigurationUpdatedAsync for tenant {TenantId}", tenantId);
 
         // Run shutdown/startup on a background thread to avoid deadlocks.
-        // This method is called on the SignalR callback thread. The MassTransit bus stop
+        // This method is called on the SignalR callback thread. The event hub's bus stop
         // during shutdown may wait for in-flight consumers that need the SignalR thread,
         // causing a deadlock if we await directly here.
         _ = Task.Run(() => ApplyConfigurationUpdateAsync(tenantId, adapterConfiguration));

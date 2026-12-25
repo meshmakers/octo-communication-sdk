@@ -1,6 +1,5 @@
 using System.Collections.Concurrent;
 using FakeItEasy;
-using MassTransit;
 using Meshmakers.Octo.Common.DistributionEventHub.Configuration.Options;
 using Meshmakers.Octo.Common.DistributionEventHub.Services;
 using Meshmakers.Octo.Communication.Contracts.MessageObjects;
@@ -24,7 +23,7 @@ namespace Sdk.Common.Tests.EtlDataPipeline.Nodes.Triggers;
 ///     </para>
 ///     <para>
 ///         The second group runs the nodes against the real <see cref="IEventHubControl" /> of the event hub package
-///         (resolved through <c>AddDistributionEventHub</c>, only the MassTransit bus is faked, no broker) and asserts on
+///         (resolved through <c>AddDistributionEventHub</c>, the hub is never started: no broker) and asserts on
 ///         its log: no deprecation warning, the reason logged at Debug, and the receive endpoint still named after the
 ///         classic address (no <c>::shared</c> queue). A control registration through the classic overload in the same
 ///         harness does log the warning, so the absence is not an artefact of the harness.
@@ -154,8 +153,8 @@ public class PipelineTriggerCommandConsumerTopologyTests
     }
 
     /// <summary>
-    ///     The event hub's own <see cref="IEventHubControl" /> with a fake MassTransit bus (records the receive endpoint
-    ///     names) and a log sink. No broker connection is made.
+    ///     The event hub's own <see cref="IEventHubControl" /> (never started, so no broker connection is made), wrapped
+    ///     by a fake that records the command names that are registered, and a log sink.
     /// </summary>
     private sealed class EventHubHarness : IDisposable
     {
@@ -164,11 +163,6 @@ public class PipelineTriggerCommandConsumerTopologyTests
 
         public EventHubHarness()
         {
-            var bus = A.Fake<IBusControl>();
-            A.CallTo(() => bus.ConnectReceiveEndpoint(A<string>._, A<Action<IReceiveEndpointConfigurator>>._))
-                .Invokes((string queueName, Action<IReceiveEndpointConfigurator>? _) => ConnectedQueues.Add(queueName))
-                .Returns(A.Fake<HostReceiveEndpointHandle>());
-
             var services = new ServiceCollection();
             services.AddLogging(b => b.SetMinimumLevel(LogLevel.Debug).AddProvider(_logs));
             services.Configure<DistributionEventHubOptions>(o => o.InstancePrefix = InstancePrefix);
@@ -177,15 +171,17 @@ public class PipelineTriggerCommandConsumerTopologyTests
                 config.UniqueServiceAddress = "ab8105-tests";
                 config.AutomaticallyStartBusDuringStartup = false;
             });
-            // Replace the MassTransit bus: the control only connects receive endpoints on it.
-            services.AddSingleton(bus);
             _provider = services.BuildServiceProvider();
-            EventHubControl = _provider.GetRequiredService<IEventHubControl>();
+            EventHubControl = A.Fake<IEventHubControl>(o => o.Wrapping(_provider.GetRequiredService<IEventHubControl>()));
         }
 
         public IEventHubControl EventHubControl { get; }
 
-        public ConcurrentBag<string> ConnectedQueues { get; } = [];
+        /// <summary>The queues of the command consumers registered so far: the instance prefix and the command name.</summary>
+        public IReadOnlyCollection<string> ConnectedQueues => Fake.GetCalls(EventHubControl)
+            .Where(c => c.Method.Name == nameof(IEventHubControl.RegisterCommandConsumer))
+            .Select(c => $"{InstancePrefix}-{c.Arguments[0]}")
+            .ToArray();
 
         public IReadOnlyCollection<(LogLevel Level, string Message)> Logs => _logs.Entries.ToArray();
 

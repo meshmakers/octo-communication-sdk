@@ -1,4 +1,5 @@
-using MassTransit;
+using System.Text.Json;
+using Microsoft.Extensions.Diagnostics.HealthChecks;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 
@@ -14,32 +15,36 @@ namespace Meshmakers.Octo.Sdk.Common.Adapters;
 ///         execute-pipeline command arrives.
 ///     </para>
 ///     <para>
-///         The source is the health of the bus itself, not the list of endpoints that gave up: a bus that
-///         is started again while the broker is unreachable skips its endpoints without reporting a fault.
+///         The source is the health check of the event hub itself (<c>masstransit-bus</c>, the name the check keeps for
+///         compatibility, AB#11755), not the list of endpoints that gave up: an event hub that is started again while
+///         the broker is unreachable has endpoints that do not receive without reporting a fault.
 ///     </para>
 ///     <para>
 ///         It only observes. Reconnecting is the job of the event hub, and restarting the process would
 ///         turn one broker outage into a restart of every adapter.
 ///     </para>
 /// </remarks>
-internal sealed class MessageEndpointMonitor(ILogger<MessageEndpointMonitor> logger) : BackgroundService, IBusObserver
+internal sealed class MessageEndpointMonitor(ILogger<MessageEndpointMonitor> logger, HealthCheckService healthChecks)
+    : BackgroundService
 {
-    private enum BusPhase
+    /// <summary>The name of the event hub's health check.</summary>
+    internal const string HubCheckName = "masstransit-bus";
+
+    /// <summary>What one sample of the event hub says: it is started or not (a hub that is not started is not judged), and why it does not receive.</summary>
+    internal readonly record struct HubSample(bool Started, string? Problem)
     {
-        Stopped,
-        Starting,
-        Started,
-        StartFailed
+        public static HubSample NotStarted => new(false, null);
+
+        public static HubSample Receiving => new(true, null);
+
+        public static HubSample Down(string problem) => new(true, problem);
     }
 
     private readonly Lock _lock = new();
-    private IBus? _bus;
-    private BusPhase _phase = BusPhase.Stopped;
-    private string? _startFailure;
     private DateTime? _notReceivingSinceUtc;
     private string? _problem;
 
-    /// <summary>How often the bus is sampled.</summary>
+    /// <summary>How often the event hub is sampled.</summary>
     internal TimeSpan CheckInterval { get; set; } = TimeSpan.FromSeconds(5);
 
     /// <summary>How long a start or a reconnect may take before it counts as a problem.</summary>
@@ -62,7 +67,7 @@ internal sealed class MessageEndpointMonitor(ILogger<MessageEndpointMonitor> log
     {
         while (!stoppingToken.IsCancellationRequested)
         {
-            Evaluate(DateTime.UtcNow);
+            Evaluate(DateTime.UtcNow, await SampleAsync(stoppingToken));
             try
             {
                 await Task.Delay(CheckInterval, stoppingToken);
@@ -74,32 +79,58 @@ internal sealed class MessageEndpointMonitor(ILogger<MessageEndpointMonitor> log
         }
     }
 
-    /// <summary>Takes one sample. Internal so that the decision can be tested without a timer.</summary>
-    internal void Evaluate(DateTime utcNow)
+    /// <summary>Reads the health check of the event hub. Never throws: an exception here would stop the host.</summary>
+    internal async Task<HubSample> SampleAsync(CancellationToken cancellationToken)
     {
-        IBus? bus;
-        BusPhase phase;
-        string? startFailure;
-        lock (_lock)
+        try
         {
-            (bus, phase, startFailure) = (_bus, _phase, _startFailure);
-        }
+            var report = await healthChecks.CheckHealthAsync(r => r.Name == HubCheckName, cancellationToken)
+                .ConfigureAwait(false);
+            if (!report.Entries.TryGetValue(HubCheckName, out var entry))
+            {
+                // No event hub in this host: nothing to judge.
+                return HubSample.NotStarted;
+            }
 
-        var reason = phase == BusPhase.Stopped ? null : ReadReason(bus, phase, startFailure);
+            // A start that failed is a problem (the broker refused the login, a part of the hub did not start), also
+            // while the hub reports itself as not started; a hub that was never started is no problem.
+            if (entry.Data.TryGetValue("StartFailed", out var startFailed) && startFailed is true)
+            {
+                var error = entry.Data.TryGetValue("StartError", out var message) ? message?.ToString() : null;
+                return HubSample.Down($"the event hub could not be started ({error ?? entry.Description})");
+            }
+
+            if (entry.Data.TryGetValue("Started", out var started) && started is false)
+            {
+                return HubSample.NotStarted;
+            }
+
+            return entry.Status == HealthStatus.Healthy
+                ? HubSample.Receiving
+                : HubSample.Down(Describe(entry) ?? "the event hub is not healthy");
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            return HubSample.NotStarted;
+        }
+        catch (Exception e)
+        {
+            return HubSample.Down($"the state of the event hub cannot be read ({e.GetBaseException().Message})");
+        }
+    }
+
+    /// <summary>Takes one sample into account. Internal so that the decision can be tested without a timer.</summary>
+    internal void Evaluate(DateTime utcNow, HubSample sample)
+    {
+        var reason = sample.Started ? sample.Problem : null;
 
         string? reported = null;
         TimeSpan? recoveredAfter = null;
         lock (_lock)
         {
-            if (_phase != phase)
-            {
-                // Stopped or started while the sample was taken: the next one decides.
-                return;
-            }
-
             if (reason == null)
             {
-                if (_problem != null && phase != BusPhase.Stopped)
+                if (_problem != null && sample.Started)
                 {
                     recoveredAfter = utcNow - _notReceivingSinceUtc;
                 }
@@ -129,40 +160,29 @@ internal sealed class MessageEndpointMonitor(ILogger<MessageEndpointMonitor> log
         }
     }
 
-    /// <summary>Why the bus does not receive, or <c>null</c>. Never throws: an exception here would stop the host.</summary>
-    private static string? ReadReason(IBus? bus, BusPhase phase, string? startFailure)
+    /// <summary>Why the event hub does not receive: the endpoints that are down, or the description of the check.</summary>
+    private static string? Describe(HealthReportEntry entry)
     {
-        if (phase == BusPhase.StartFailed)
+        var total = 0;
+        var down = new List<string>();
+        if (entry.Data.TryGetValue("Endpoints", out var endpoints) && endpoints != null)
         {
-            return $"the bus could not be started ({startFailure})";
-        }
-
-        if (bus is not IBusControl busControl)
-        {
-            return null;
-        }
-
-        try
-        {
-            var health = busControl.CheckHealth();
-            if (health.Status == BusHealthStatus.Healthy)
+            // The shape is the contract with Refinery Studio: address -> { Status, Description }.
+            foreach (var endpoint in JsonSerializer.SerializeToElement(endpoints).EnumerateObject())
             {
-                return null;
+                total++;
+                var status = endpoint.Value.TryGetProperty("Status", out var value) ? value.GetString() : null;
+                if (status != "Healthy")
+                {
+                    down.Add(GetEndpointName(endpoint.Name));
+                }
             }
+        }
 
-            var endpoints = health.Endpoints
-                .Where(e => e.Value.Status != BusHealthStatus.Healthy)
-                .Select(e => GetEndpointName(e.Key))
-                .Order(StringComparer.Ordinal)
-                .ToList();
-            return endpoints.Count == 0
-                ? health.Description
-                : $"{endpoints.Count} of {health.Endpoints.Count} receive endpoints are down: {string.Join(", ", endpoints)}";
-        }
-        catch (Exception e)
-        {
-            return $"the state of the bus cannot be read ({e.GetBaseException().Message})";
-        }
+        down.Sort(StringComparer.Ordinal);
+        return down.Count == 0
+            ? entry.Description
+            : $"{down.Count} of {total} receive endpoints are down: {string.Join(", ", down)}";
     }
 
     /// <summary>The queue name of an endpoint address: its last path segment, without host and options.</summary>
@@ -170,72 +190,5 @@ internal sealed class MessageEndpointMonitor(ILogger<MessageEndpointMonitor> log
     {
         var path = address.Split('?')[0];
         return path[(path.LastIndexOf('/') + 1)..];
-    }
-
-    private void SetPhase(IBus bus, BusPhase phase, string? startFailure = null)
-    {
-        lock (_lock)
-        {
-            _bus = bus;
-            _phase = phase;
-            _startFailure = startFailure;
-        }
-    }
-
-    /// <inheritdoc />
-    public void PostCreate(IBus bus)
-    {
-    }
-
-    /// <inheritdoc />
-    public void CreateFaulted(Exception exception)
-    {
-    }
-
-    /// <inheritdoc />
-    public Task PreStart(IBus bus)
-    {
-        SetPhase(bus, BusPhase.Starting);
-        return Task.CompletedTask;
-    }
-
-    /// <inheritdoc />
-    public Task PostStart(IBus bus, Task<BusReady> busReady)
-    {
-        SetPhase(bus, BusPhase.Started);
-        return Task.CompletedTask;
-    }
-
-    /// <inheritdoc />
-    public Task StartFaulted(IBus bus, Exception exception)
-    {
-        SetPhase(bus, BusPhase.StartFailed, exception.GetBaseException().Message);
-        return Task.CompletedTask;
-    }
-
-    /// <inheritdoc />
-    public Task PreStop(IBus bus) => Task.CompletedTask;
-
-    /// <inheritdoc />
-    public Task PostStop(IBus bus) => Stopped();
-
-    /// <inheritdoc />
-    public Task StopFaulted(IBus bus, Exception exception) => Stopped();
-
-    /// <summary>
-    ///     MassTransit also stops a bus whose start failed. Only the stop of a started bus is a decision of the
-    ///     adapter not to receive messages any more.
-    /// </summary>
-    private Task Stopped()
-    {
-        lock (_lock)
-        {
-            if (_phase == BusPhase.Started)
-            {
-                _phase = BusPhase.Stopped;
-            }
-        }
-
-        return Task.CompletedTask;
     }
 }

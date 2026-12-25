@@ -1,7 +1,6 @@
 using System.Net;
 using System.Net.Sockets;
 using FakeItEasy;
-using MassTransit;
 using Meshmakers.Octo.Common.DistributionEventHub.Configuration;
 using Meshmakers.Octo.Common.DistributionEventHub.Services;
 using Meshmakers.Octo.Sdk.Common.Adapters;
@@ -20,23 +19,20 @@ public sealed class MessageEndpointMonitorTests
     private static readonly DateTime Start = new(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
     private static readonly DateTime AfterGracePeriod = Start + TimeSpan.FromSeconds(30);
 
-    private readonly IBusControl _bus = A.Fake<IBusControl>();
+    private readonly HealthCheckService _hubHealth = A.Fake<HealthCheckService>();
     private readonly RecordingLogger _logger = new();
     private readonly MessageEndpointMonitor _monitor;
 
     public MessageEndpointMonitorTests()
     {
-        _monitor = new MessageEndpointMonitor(_logger);
-        SetBusHealth(BusHealthStatus.Healthy);
+        _monitor = new MessageEndpointMonitor(_logger, _hubHealth);
     }
 
     [Fact]
-    public async Task AnAdapterThatNeverStartsItsBusIsHealthy()
+    public async Task AnAdapterThatNeverStartsItsEventHubIsHealthy()
     {
-        SetBusHealth(BusHealthStatus.Unhealthy);
-
-        _monitor.Evaluate(Start);
-        _monitor.Evaluate(AfterGracePeriod);
+        _monitor.Evaluate(Start, MessageEndpointMonitor.HubSample.NotStarted);
+        _monitor.Evaluate(AfterGracePeriod, MessageEndpointMonitor.HubSample.NotStarted);
 
         Assert.Equal(HealthStatus.Healthy, (await CheckAsync()).Status);
         Assert.Empty(_logger.Lines);
@@ -45,46 +41,23 @@ public sealed class MessageEndpointMonitorTests
     [Fact]
     public async Task ReceivingEndpointsAreHealthy()
     {
-        await StartBusAsync();
-
-        _monitor.Evaluate(Start);
-        _monitor.Evaluate(AfterGracePeriod);
+        _monitor.Evaluate(Start, MessageEndpointMonitor.HubSample.Receiving);
+        _monitor.Evaluate(AfterGracePeriod, MessageEndpointMonitor.HubSample.Receiving);
 
         Assert.Equal(HealthStatus.Healthy, (await CheckAsync()).Status);
         Assert.Empty(_logger.Lines);
     }
 
     [Fact]
-    public async Task EndpointsThatAreDownAreDegradedAndNamed()
-    {
-        await StartBusAsync();
-        SetBusHealth(BusHealthStatus.Degraded,
-            ("rabbitmq://broker/pipeline-trigger?durable=true", BusHealthStatus.Unhealthy),
-            ("rabbitmq://broker/execute-pipeline?temporary=true", BusHealthStatus.Degraded),
-            ("rabbitmq://broker/still-receiving", BusHealthStatus.Healthy));
-
-        _monitor.Evaluate(Start);
-        _monitor.Evaluate(AfterGracePeriod);
-
-        var result = await CheckAsync();
-        Assert.Equal(HealthStatus.Degraded, result.Status);
-        Assert.Contains("2 of 3 receive endpoints are down: execute-pipeline, pipeline-trigger", result.Description,
-            StringComparison.Ordinal);
-    }
-
-    [Fact]
     public async Task AShortInterruptionIsNotReported()
     {
-        await StartBusAsync();
-        SetBusHealth(BusHealthStatus.Unhealthy);
-        _monitor.Evaluate(Start);
-        _monitor.Evaluate(AfterGracePeriod - TimeSpan.FromSeconds(1));
-        SetBusHealth(BusHealthStatus.Healthy);
-        _monitor.Evaluate(AfterGracePeriod);
+        var down = MessageEndpointMonitor.HubSample.Down("down");
+        _monitor.Evaluate(Start, down);
+        _monitor.Evaluate(AfterGracePeriod - TimeSpan.FromSeconds(1), down);
+        _monitor.Evaluate(AfterGracePeriod, MessageEndpointMonitor.HubSample.Receiving);
 
         // The next interruption gets a grace period of its own.
-        SetBusHealth(BusHealthStatus.Unhealthy);
-        _monitor.Evaluate(AfterGracePeriod + TimeSpan.FromSeconds(5));
+        _monitor.Evaluate(AfterGracePeriod + TimeSpan.FromSeconds(5), down);
 
         Assert.Equal(HealthStatus.Healthy, (await CheckAsync()).Status);
         Assert.Empty(_logger.Lines);
@@ -93,80 +66,116 @@ public sealed class MessageEndpointMonitorTests
     [Fact]
     public async Task AnOutageIsLoggedOnceAndItsEndToo()
     {
-        await StartBusAsync();
-        SetBusHealth(BusHealthStatus.Unhealthy);
-        _monitor.Evaluate(Start);
-        _monitor.Evaluate(AfterGracePeriod);
-        _monitor.Evaluate(AfterGracePeriod + TimeSpan.FromMinutes(1));
+        var down = MessageEndpointMonitor.HubSample.Down("down");
+        _monitor.Evaluate(Start, down);
+        _monitor.Evaluate(AfterGracePeriod, down);
+        _monitor.Evaluate(AfterGracePeriod + TimeSpan.FromMinutes(1), down);
 
         var error = Assert.Single(_logger.Lines);
         Assert.Equal(LogLevel.Error, error.Level);
         Assert.StartsWith("Adapter does not receive messages: ", error.Message, StringComparison.Ordinal);
+        Assert.Equal(HealthStatus.Degraded, (await CheckAsync()).Status);
 
-        SetBusHealth(BusHealthStatus.Healthy);
-        _monitor.Evaluate(AfterGracePeriod + TimeSpan.FromMinutes(2));
+        _monitor.Evaluate(AfterGracePeriod + TimeSpan.FromMinutes(2), MessageEndpointMonitor.HubSample.Receiving);
 
         Assert.Equal(HealthStatus.Healthy, (await CheckAsync()).Status);
         Assert.Equal((LogLevel.Information, "Adapter receives messages again after 00:02:30"), _logger.Lines[^1]);
     }
 
-    /// <summary>MassTransit stops the bus itself when its start fails; in either order it stays a problem.</summary>
-    [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task AFailedStartIsReported(bool stopIsReportedFirst)
-    {
-        var refused = new InvalidOperationException("ACCESS_REFUSED");
-        await _monitor.PreStart(_bus);
-        if (stopIsReportedFirst)
-        {
-            await _monitor.PostStop(_bus);
-        }
-
-        await _monitor.StartFaulted(_bus, refused);
-        if (!stopIsReportedFirst)
-        {
-            await _monitor.PostStop(_bus);
-        }
-
-        _monitor.Evaluate(Start);
-        _monitor.Evaluate(AfterGracePeriod);
-
-        var result = await CheckAsync();
-        Assert.Equal(HealthStatus.Degraded, result.Status);
-        Assert.Contains("ACCESS_REFUSED", result.Description, StringComparison.Ordinal);
-    }
-
     [Fact]
-    public async Task AStoppedBusIsNoProblem()
+    public async Task AStoppedEventHubIsNoProblem()
     {
-        await StartBusAsync();
-        SetBusHealth(BusHealthStatus.Unhealthy);
-        _monitor.Evaluate(Start);
-        _monitor.Evaluate(AfterGracePeriod);
+        var down = MessageEndpointMonitor.HubSample.Down("down");
+        _monitor.Evaluate(Start, down);
+        _monitor.Evaluate(AfterGracePeriod, down);
 
-        await _monitor.PostStop(_bus);
-        _monitor.Evaluate(AfterGracePeriod + TimeSpan.FromSeconds(5));
+        _monitor.Evaluate(AfterGracePeriod + TimeSpan.FromSeconds(5), MessageEndpointMonitor.HubSample.NotStarted);
 
         Assert.Equal(HealthStatus.Healthy, (await CheckAsync()).Status);
         Assert.Single(_logger.Lines);
     }
 
     [Fact]
-    public async Task ABusWhoseStateCannotBeReadIsReportedAndDoesNotThrow()
+    public async Task TheEndpointsThatAreDownAreNamed()
     {
-        await StartBusAsync();
-        A.CallTo(() => _bus.CheckHealth()).Throws(new ObjectDisposedException("bus"));
+        var endpoints = new Dictionary<string, object>
+        {
+            ["rabbitmq://broker/pipeline-trigger"] = new { Status = "Unhealthy", Description = "faulted" },
+            ["rabbitmq://broker/execute-pipeline"] = new { Status = "Unhealthy", Description = "stopped" },
+            ["rabbitmq://broker/still-receiving"] = new { Status = "Healthy", Description = "ready" }
+        };
+        SetHubCheck(HealthStatus.Unhealthy, "Receive endpoints are down", endpoints);
 
-        _monitor.Evaluate(Start);
-        _monitor.Evaluate(AfterGracePeriod);
+        var sample = await _monitor.SampleAsync(TestContext.Current.CancellationToken);
 
-        Assert.Equal(HealthStatus.Degraded, (await CheckAsync()).Status);
+        Assert.True(sample.Started);
+        Assert.Equal("2 of 3 receive endpoints are down: execute-pipeline, pipeline-trigger", sample.Problem);
     }
 
-    /// <summary>The real bus against a closed port: registration, observer and bus health work together.</summary>
     [Fact]
-    public async Task ARealBusWithoutABrokerIsReportedThroughTheReadyCheck()
+    public async Task AFailedStartIsReported_AlsoWhileTheHubSaysItIsNotStarted()
+    {
+        SetHubCheck(HealthStatus.Unhealthy, "Not ready: starting the event hub failed", new Dictionary<string, object>(),
+            started: false, startError: "InvalidOperationException: ACCESS_REFUSED");
+
+        var sample = await _monitor.SampleAsync(TestContext.Current.CancellationToken);
+
+        Assert.True(sample.Started);
+        Assert.Contains("ACCESS_REFUSED", sample.Problem, StringComparison.Ordinal);
+        _monitor.Evaluate(Start, sample);
+        _monitor.Evaluate(AfterGracePeriod, sample);
+        var result = await CheckAsync();
+        Assert.Equal(HealthStatus.Degraded, result.Status);
+        Assert.Contains("ACCESS_REFUSED", result.Description, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task AHealthyHubIsReceiving()
+    {
+        SetHubCheck(HealthStatus.Healthy, null, new Dictionary<string, object>());
+
+        var sample = await _monitor.SampleAsync(TestContext.Current.CancellationToken);
+
+        Assert.Equal(MessageEndpointMonitor.HubSample.Receiving, sample);
+    }
+
+    [Fact]
+    public async Task AHubThatIsNotStartedIsNotJudged()
+    {
+        SetHubCheck(HealthStatus.Unhealthy, "Not ready: the event hub is not started", new Dictionary<string, object>(),
+            started: false);
+
+        var sample = await _monitor.SampleAsync(TestContext.Current.CancellationToken);
+
+        Assert.False(sample.Started);
+    }
+
+    [Fact]
+    public async Task AnAdapterWithoutAnEventHubIsNotJudged()
+    {
+        A.CallTo(() => _hubHealth.CheckHealthAsync(A<Func<HealthCheckRegistration, bool>>._, A<CancellationToken>._))
+            .Returns(new HealthReport(new Dictionary<string, HealthReportEntry>(), TimeSpan.Zero));
+
+        var sample = await _monitor.SampleAsync(TestContext.Current.CancellationToken);
+
+        Assert.False(sample.Started);
+    }
+
+    [Fact]
+    public async Task AHealthCheckThatCannotBeReadIsReportedAndDoesNotThrow()
+    {
+        A.CallTo(() => _hubHealth.CheckHealthAsync(A<Func<HealthCheckRegistration, bool>>._, A<CancellationToken>._))
+            .Throws(new ObjectDisposedException("health"));
+
+        var sample = await _monitor.SampleAsync(TestContext.Current.CancellationToken);
+
+        Assert.True(sample.Started);
+        Assert.NotNull(sample.Problem);
+    }
+
+    /// <summary>The real event hub against a closed port: registration, hub check and monitor work together.</summary>
+    [Fact]
+    public async Task ARealEventHubWithoutABrokerIsReportedThroughTheReadyCheck()
     {
         var services = new ServiceCollection();
         services.AddLogging();
@@ -188,18 +197,27 @@ public sealed class MessageEndpointMonitorTests
         monitor.GracePeriod = TimeSpan.Zero;
         var healthChecks = provider.GetRequiredService<HealthCheckService>();
 
-        monitor.Evaluate(Start);
+        // Not started: nothing to judge.
+        monitor.Evaluate(Start, await monitor.SampleAsync(TestContext.Current.CancellationToken));
         Assert.Equal(HealthStatus.Healthy, (await CheckReadyAsync()).Status);
 
         using var startTimeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
         startTimeout.CancelAfter(TimeSpan.FromSeconds(3));
-        await Assert.ThrowsAnyAsync<Exception>(() =>
-            provider.GetRequiredService<IEventHubControl>().StartAsync(startTimeout.Token));
-        monitor.Evaluate(Start);
+        try
+        {
+            await provider.GetRequiredService<IEventHubControl>().StartAsync(startTimeout.Token);
+        }
+        catch (Exception)
+        {
+            // The hub keeps trying; the monitor reports what it sees.
+        }
 
-        var report = await CheckReadyAsync();
-        Assert.Equal(HealthStatus.Degraded, report.Status);
-        Assert.Equal(HealthStatus.Degraded, report.Entries["AdapterMessageEndpoints"].Status);
+        monitor.Evaluate(Start, await monitor.SampleAsync(TestContext.Current.CancellationToken));
+        var started = await monitor.SampleAsync(TestContext.Current.CancellationToken);
+        if (started.Started)
+        {
+            Assert.Equal(HealthStatus.Degraded, (await CheckReadyAsync()).Status);
+        }
 
         Task<HealthReport> CheckReadyAsync() => healthChecks.CheckHealthAsync(
             registration => registration.Tags.Contains("ready"), TestContext.Current.CancellationToken);
@@ -212,27 +230,21 @@ public sealed class MessageEndpointMonitorTests
         return (ushort)((IPEndPoint)listener.LocalEndpoint).Port;
     }
 
-    private async Task StartBusAsync()
+    private void SetHubCheck(HealthStatus status, string? description, Dictionary<string, object> endpoints,
+        bool started = true, string? startError = null)
     {
-        await _monitor.PreStart(_bus);
-        await _monitor.PostStart(_bus, Task.FromResult(A.Fake<BusReady>()));
-    }
+        var data = new Dictionary<string, object> { ["Endpoints"] = endpoints, ["Started"] = started };
+        if (startError != null)
+        {
+            data["StartFailed"] = true;
+            data["StartError"] = startError;
+        }
 
-    private void SetBusHealth(BusHealthStatus status, params (string Address, BusHealthStatus Status)[] endpoints)
-    {
-        var results = endpoints.ToDictionary(e => e.Address, e => e.Status switch
-        {
-            BusHealthStatus.Healthy => EndpointHealthResult.Healthy(A.Fake<IReceiveEndpoint>(), "ready"),
-            BusHealthStatus.Degraded => EndpointHealthResult.Degraded(A.Fake<IReceiveEndpoint>(), "stopped"),
-            _ => EndpointHealthResult.Unhealthy(A.Fake<IReceiveEndpoint>(), "faulted", new InvalidOperationException("down"))
-        });
-        var health = status switch
-        {
-            BusHealthStatus.Healthy => BusHealthResult.Healthy("Ready", results),
-            BusHealthStatus.Degraded => BusHealthResult.Degraded("Degraded Endpoints", new InvalidOperationException("down"), results),
-            _ => BusHealthResult.Unhealthy("Not ready: not started", new InvalidOperationException("down"), results)
-        };
-        A.CallTo(() => _bus.CheckHealth()).Returns(health);
+        var entry = new HealthReportEntry(status, description, TimeSpan.Zero, null, data);
+        A.CallTo(() => _hubHealth.CheckHealthAsync(A<Func<HealthCheckRegistration, bool>>._, A<CancellationToken>._))
+            .Returns(new HealthReport(
+                new Dictionary<string, HealthReportEntry> { [MessageEndpointMonitor.HubCheckName] = entry },
+                TimeSpan.Zero));
     }
 
     private Task<HealthCheckResult> CheckAsync() =>

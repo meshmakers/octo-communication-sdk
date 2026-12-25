@@ -1,4 +1,3 @@
-using MassTransit;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
 
@@ -37,7 +36,6 @@ public static class MessageEndpointMonitoringExtensions
     public static IServiceCollection AddMessageEndpointMonitoring(this IServiceCollection services)
     {
         services.AddSingleton<MessageEndpointMonitor>();
-        services.AddBusObserver(provider => provider.GetRequiredService<MessageEndpointMonitor>());
         services.AddHostedService(provider => provider.GetRequiredService<MessageEndpointMonitor>());
         services.AddHealthChecks()
             .AddCheck<MessageEndpointHealthCheck>(MessageEndpointHealthCheck.Name, HealthStatus.Degraded, ["ready"]);
