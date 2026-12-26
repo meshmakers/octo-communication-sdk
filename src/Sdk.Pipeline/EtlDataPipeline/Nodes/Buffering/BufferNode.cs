@@ -100,19 +100,33 @@ internal class BufferNode(
         return $"{etlContext.TenantId}/{etlContext.PipelineRtEntityId}";
     }
 
+    /// <summary>
+    ///     How long the pipeline registrations must stay unchanged before key-less chunks may be claimed: a flush right
+    ///     after a (re-)registration may see only part of the adapter's pipelines (AB#11771).
+    /// </summary>
+    internal static TimeSpan LegacyClaimSettlePeriod { get; set; } = TimeSpan.FromMinutes(2);
+
     private void ClaimLegacyChunksIfOwner(IServiceProvider serviceProvider, IEtlContext etlContext, string bufferKey)
     {
+        var logger = serviceProvider.GetService<ILoggerFactory>()?.CreateLogger<BufferNode>() ??
+                     NullLogger<BufferNode>.Instance;
+        var registry = serviceProvider.GetService<IPipelineRegistryService>() as PipelineRegistryService;
+
+        IReadOnlyCollection<PipelineRegistration>? registrations = null;
+        string? notSettledReason = null;
+        if (registry != null &&
+            registry.TryGetSettledPipelineRegistrations(LegacyClaimSettlePeriod, out var settled, out notSettledReason))
+        {
+            registrations = settled;
+            LegacyBufferChunkClaim.ReportOrphanedChunks(buffer, settled, logger);
+        }
+
         if (buffer.CountLegacyChunks() == 0)
         {
             return;
         }
 
-        var registrations = (serviceProvider.GetService<IPipelineRegistryService>() as PipelineRegistryService)
-            ?.GetAllPipelineRegistrations();
-        var logger = serviceProvider.GetService<ILoggerFactory>()?.CreateLogger<BufferNode>() ??
-                     NullLogger<BufferNode>.Instance;
-
-        LegacyBufferChunkClaim.TryClaim(buffer, bufferKey, etlContext, registrations, logger);
+        LegacyBufferChunkClaim.TryClaim(buffer, bufferKey, etlContext, registrations, logger, notSettledReason);
     }
 
     private void HandleLoad(IDataContext dataContext, BufferNodeConfiguration c, string bufferKey)

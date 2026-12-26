@@ -57,6 +57,12 @@ internal interface IEdgeDataBuffer<T>
     ///     chunk is closed. Returns the number of chunks claimed.
     /// </summary>
     int ClaimLegacyChunks(string bufferKey);
+
+    /// <summary>
+    ///     Number of not deleted chunks per buffer key, for every chunk that has a key (chunks without a key are
+    ///     counted by <see cref="CountLegacyChunks" />).
+    /// </summary>
+    IReadOnlyDictionary<string, int> CountChunksByKey();
 }
 
 /// <summary>
@@ -282,6 +288,17 @@ internal class EdgeDataBuffer<T> : IEdgeDataBuffer<T>, IDisposable
         current = chunkMetadata == null ? CreateNewChunk(bufferKey) : LoadChunk(chunkMetadata);
         _currentChunks[slot] = current;
         return current;
+    }
+
+    public IReadOnlyDictionary<string, int> CountChunksByKey()
+    {
+        lock (_lock)
+        {
+            EnsureState();
+            return _metadataCollection.Find(x => x.BufferKey != null && x.DeletedAt == null)
+                .GroupBy(x => x.BufferKey!)
+                .ToDictionary(g => g.Key, g => g.Count());
+        }
     }
 
     private IEnumerable<ChunkMetadata> FindByKey(string? bufferKey)
