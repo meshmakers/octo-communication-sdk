@@ -1,3 +1,4 @@
+using Meshmakers.Common.Shared;
 using System.Globalization;
 using System.Text.Json.Nodes;
 using Meshmakers.Octo.Runtime.Contracts.Serialization;
@@ -179,7 +180,7 @@ public class MathNode(NodeDelegate next) : IPipelineNode
                 MathOperationDto.Multiply => sourceValue * value,
                 MathOperationDto.Divide => sourceValue / value,
                 MathOperationDto.Modulo => sourceValue % value,
-                MathOperationDto.Round => Math.Round(sourceValue, c.DecimalPlaces),
+                MathOperationDto.Round => LegacyNumeric.Round(sourceValue, c.DecimalPlaces),
                 _ => throw new NotSupportedException($"Operation {c.Operation} is not supported")
             };
 
@@ -217,7 +218,7 @@ public class MathNode(NodeDelegate next) : IPipelineNode
         decimal decimalValue;
         try
         {
-            decimalValue = (decimal)sourceValue;
+            decimalValue = LegacyNumeric.ToDecimal(sourceValue);
         }
         catch (OverflowException)
         {
