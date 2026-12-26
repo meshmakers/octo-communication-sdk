@@ -457,6 +457,15 @@ public sealed class PipelineRegistryService(
             out pipelineRegistration);
     }
 
+    /// <summary>
+    ///     Every registration of every tenant, as a snapshot. Used by <c>BufferData</c> to tell whether key-less edge
+    ///     buffer chunks written before AB#11771 have exactly one possible owner on this adapter.
+    /// </summary>
+    internal IReadOnlyCollection<PipelineRegistration> GetAllPipelineRegistrations()
+    {
+        return _pipelineRegistrationsById.Values.ToList();
+    }
+
     /// <inheritdoc />
     public IEnumerable<RtEntityId> GetRegisteredPipelines(string tenantId)
     {
