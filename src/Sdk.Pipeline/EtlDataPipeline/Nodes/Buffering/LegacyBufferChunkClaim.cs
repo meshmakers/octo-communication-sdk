@@ -15,6 +15,11 @@ namespace Meshmakers.Octo.Sdk.Common.EtlDataPipeline.Nodes.Buffering;
 ///     pipeline claims them on its next flush and sends them through its own transformations. With several
 ///     <c>BufferData</c> pipelines (or without a pipeline registry) the chunks stay on disk untouched and every
 ///     flush logs a warning; nothing is sent through a pipeline that may not own the data, and nothing is deleted.
+///     The decision needs a settled registry (no registration batch running, no failed registration, no change for
+///     a settle period, see <see cref="PipelineRegistryService.TryGetSettledPipelineRegistrations" />): a snapshot
+///     taken while the pipelines are registered one by one may show one <c>BufferData</c> pipeline where there are
+///     two. A claim is also refused for good while the buffer holds chunks of another buffer key - stored proof that
+///     another <c>BufferData</c> pipeline ran on this adapter.
 /// </remarks>
 internal static class LegacyBufferChunkClaim
 {
@@ -23,8 +28,17 @@ internal static class LegacyBufferChunkClaim
     ///     <paramref name="etlContext" /> is the only registered pipeline with a <c>BufferData</c> node.
     ///     Returns the number of chunks claimed.
     /// </summary>
+    /// <param name="buffer">The edge buffer of the adapter.</param>
+    /// <param name="bufferKey">The buffer key of the flushing pipeline.</param>
+    /// <param name="etlContext">The context of the flushing pipeline.</param>
+    /// <param name="registrations">
+    ///     A settled snapshot of the adapter's pipeline registrations, or <c>null</c> when none is available
+    ///     (<paramref name="unavailableReason" /> says why).
+    /// </param>
+    /// <param name="logger">Logger for the warnings.</param>
+    /// <param name="unavailableReason">Why <paramref name="registrations" /> is <c>null</c>.</param>
     public static int TryClaim<T>(IEdgeDataBuffer<T> buffer, string bufferKey, IEtlContext etlContext,
-        IEnumerable<PipelineRegistration>? registrations, ILogger logger)
+        IEnumerable<PipelineRegistration>? registrations, ILogger logger, string? unavailableReason = null)
     {
         var legacyChunks = buffer.CountLegacyChunks();
         if (legacyChunks == 0)
@@ -35,8 +49,9 @@ internal static class LegacyBufferChunkClaim
         if (registrations == null)
         {
             logger.LogWarning(
-                "{LegacyChunks} edge buffer chunk(s) written before the per-pipeline buffer (AB#11771) are kept: " +
-                "the adapter has no pipeline registry to tell which pipeline owns them.", legacyChunks);
+                "{LegacyChunks} edge buffer chunk(s) written before the per-pipeline buffer (AB#11771) are kept for " +
+                "now: their owner cannot be determined ({Reason}).", legacyChunks,
+                unavailableReason ?? "the adapter has no pipeline registry");
             return 0;
         }
 
@@ -50,6 +65,18 @@ internal static class LegacyBufferChunkClaim
             string.Equals(bufferedPipelines[0].TenantId, etlContext.TenantId, StringComparison.OrdinalIgnoreCase) &&
             bufferedPipelines[0].PipelineRtEntityId == etlContext.PipelineRtEntityId)
         {
+            var otherKeys = buffer.CountChunksByKey().Keys
+                .Where(k => !string.Equals(k, bufferKey, StringComparison.OrdinalIgnoreCase))
+                .ToList();
+            if (otherKeys.Count > 0)
+            {
+                logger.LogWarning(
+                    "{LegacyChunks} edge buffer chunk(s) written before the per-pipeline buffer (AB#11771) are kept: " +
+                    "the buffer also holds chunks of {OtherBuffers}, so another BufferData pipeline ran on this " +
+                    "adapter and may own them.", legacyChunks, string.Join(", ", otherKeys));
+                return 0;
+            }
+
             var claimed = buffer.ClaimLegacyChunks(bufferKey);
             logger.LogWarning(
                 "Claimed {Claimed} edge buffer chunk(s) written before the per-pipeline buffer (AB#11771) for " +
@@ -64,6 +91,36 @@ internal static class LegacyBufferChunkClaim
             "They are flushed by the next BufferData pipeline that runs as the only one on the adapter.",
             legacyChunks, bufferedPipelines.Count);
         return 0;
+    }
+
+    /// <summary>
+    ///     Logs a warning for chunks whose buffer key belongs to no registered <c>BufferData</c> pipeline - a pipeline
+    ///     that was deleted, re-created with another id or deployed without its <c>BufferData</c> node. Nobody flushes
+    ///     these chunks after an adapter restart; they stay on disk until the pipeline runs again. Returns the number
+    ///     of such chunks.
+    /// </summary>
+    public static int ReportOrphanedChunks<T>(IEdgeDataBuffer<T> buffer,
+        IEnumerable<PipelineRegistration> registrations, ILogger logger)
+    {
+        var bufferedKeys = registrations
+            .Where(r => ContainsBufferNode(r.NodeDefinitionRoot))
+            .Select(r => $"{r.TenantId}/{r.PipelineRtEntityId}")
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        var orphaned = buffer.CountChunksByKey()
+            .Where(x => !bufferedKeys.Contains(x.Key))
+            .ToList();
+        if (orphaned.Count == 0)
+        {
+            return 0;
+        }
+
+        var count = orphaned.Sum(x => x.Value);
+        logger.LogWarning(
+            "{OrphanedChunks} edge buffer chunk(s) belong to no registered BufferData pipeline ({OrphanedBuffers}) " +
+            "and are not sent: deploy that pipeline (with its BufferData node) again to flush them.",
+            count, string.Join(", ", orphaned.Select(x => $"{x.Key}: {x.Value}")));
+        return count;
     }
 
     /// <summary>

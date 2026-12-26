@@ -112,6 +112,56 @@ public sealed class LegacyBufferChunkClaimTests : IDisposable
     }
 
     [Fact]
+    public void TryClaim_WhenTheBufferHoldsChunksOfAnotherPipeline_KeepsTheLegacyChunks()
+    {
+        // Kassandra round 1: B's keyed chunk is stored proof that B ran on this adapter, so the legacy chunks may hold
+        // B's items even when only A is registered right now.
+        WriteLegacyChunks();
+        _buffer.AddDataPoint($"{Tenant}/{PipelineB}", Item("B1"));
+        var keyA = $"{Tenant}/{PipelineA}";
+
+        var claimed = LegacyBufferChunkClaim.TryClaim(_buffer, keyA, Context(PipelineA),
+            [Registration(PipelineA, withBuffer: true)], NullLogger.Instance);
+
+        Assert.Equal(0, claimed);
+        Assert.Equal(2, _buffer.CountLegacyChunks());
+        Assert.Empty(ReadItems(keyA));
+    }
+
+    [Fact]
+    public void TryClaim_WhenTheRegistryIsNotSettled_KeepsTheLegacyChunks()
+    {
+        WriteLegacyChunks();
+
+        var claimed = LegacyBufferChunkClaim.TryClaim(_buffer, $"{Tenant}/{PipelineA}", Context(PipelineA),
+            null, NullLogger.Instance, "a pipeline registration or configuration update is running");
+
+        Assert.Equal(0, claimed);
+        Assert.Equal(2, _buffer.CountLegacyChunks());
+    }
+
+    [Fact]
+    public void ReportOrphanedChunks_CountsOnlyChunksOfKeysWithoutARegisteredBufferDataPipeline()
+    {
+        _buffer.AddDataPoint($"{Tenant}/{PipelineA}", Item("A1"));
+        _buffer.AddDataPoint($"{Tenant}/{PipelineB}", Item("B1"));
+        _buffer.AddDataPoint($"{Tenant}/{PipelineWithoutBuffer}", Item("W1"));
+
+        var orphaned = LegacyBufferChunkClaim.ReportOrphanedChunks(_buffer,
+            [Registration(PipelineA, withBuffer: true), Registration(PipelineWithoutBuffer, withBuffer: false)],
+            NullLogger.Instance);
+
+        // B is not registered, and the pipeline without a BufferData node does not flush its old key either
+        Assert.Equal(2, orphaned);
+        Assert.Equal(new Dictionary<string, int>
+        {
+            [$"{Tenant}/{PipelineA}"] = 1,
+            [$"{Tenant}/{PipelineB}"] = 1,
+            [$"{Tenant}/{PipelineWithoutBuffer}"] = 1
+        }, _buffer.CountChunksByKey());
+    }
+
+    [Fact]
     public void ContainsBufferNode_FindsBufferDataNestedInChildTransformations()
     {
         var nested = new NodeDefinitionRoot

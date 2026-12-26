@@ -35,6 +35,11 @@ public sealed class PipelineRegistryService(
     // PipelineRegistration behind while the DTO map already holds the new configuration (AB#4559).
     private readonly SemaphoreSlim _registryLock = new(1, 1);
 
+    // AB#11771: pipelines whose last registration attempt failed, and the time the set of registrations last
+    // changed. Both let TryGetSettledPipelineRegistrations refuse a snapshot that may miss a pipeline.
+    private readonly ConcurrentDictionary<Tuple<string, RtEntityId>, byte> _failedRegistrations = new();
+    private DateTimeOffset _lastChangedAt = DateTimeOffset.MinValue;
+
     /// <summary>
     /// Bounds every wait on <see cref="_registryLock"/>. The lock used to be acquired unbounded;
     /// when an abandoned shutdown kept holding it (its trigger stop hung in a MassTransit
@@ -107,6 +112,27 @@ public sealed class PipelineRegistryService(
     }
 
     private async Task RegisterPipelineCoreAsync(string tenantId, PipelineConfigurationDto pipelineConfiguration)
+    {
+        var registrationKey = CreateByIdKey(tenantId, pipelineConfiguration.PipelineRtEntityId);
+        MarkChanged();
+        try
+        {
+            await RegisterPipelineCoreUnguardedAsync(tenantId, pipelineConfiguration);
+            _failedRegistrations.TryRemove(registrationKey, out _);
+        }
+        catch
+        {
+            _failedRegistrations[registrationKey] = 0;
+            throw;
+        }
+        finally
+        {
+            MarkChanged();
+        }
+    }
+
+    private async Task RegisterPipelineCoreUnguardedAsync(string tenantId,
+        PipelineConfigurationDto pipelineConfiguration)
     {
         logger.LogInformation(
             "Registering pipeline. TenantId: {TenantId}, PipelineRtEntityId: {PipelineRtEntityId}, DataFlowRtId: {DataFlowRtId}, ConfigurationFingerprint: {ConfigurationFingerprint}",
@@ -199,6 +225,8 @@ public sealed class PipelineRegistryService(
             _pipelineRegistrationsById.Clear();
             _pipelineRegistrationsByDataFlowId.Clear();
             _pipelineConfigurationsById.Clear();
+            _failedRegistrations.Clear();
+            MarkChanged();
 
             logger.LogInformation(
                 "Registering multiple pipelines for tenant {TenantId}. Pipeline count: {PipelineCount}",
@@ -236,6 +264,8 @@ public sealed class PipelineRegistryService(
     private async Task UnregisterPipelineCoreAsync(string tenantId, RtEntityId pipelineRtEntityId)
     {
         var byIdKey = CreateByIdKey(tenantId, pipelineRtEntityId);
+        MarkChanged();
+        _failedRegistrations.TryRemove(byIdKey, out _);
         _pipelineConfigurationsById.TryRemove(byIdKey, out _);
         if (_pipelineRegistrationsById.TryRemove(byIdKey, out var pipelineExecutionItem))
         {
@@ -289,6 +319,13 @@ public sealed class PipelineRegistryService(
             foreach (var config in pipelineConfigurations)
             {
                 newConfigsByPipelineId[config.PipelineRtEntityId] = config;
+            }
+
+            // A pipeline that failed to register and is no longer configured cannot be missing any more (AB#11771)
+            foreach (var failedKey in _failedRegistrations.Keys.Where(k =>
+                         k.Item1 == tenantId.NormalizeString() && !newConfigsByPipelineId.ContainsKey(k.Item2)).ToList())
+            {
+                _failedRegistrations.TryRemove(failedKey, out _);
             }
 
             // Find pipelines to remove (registered but not in new config)
@@ -458,12 +495,58 @@ public sealed class PipelineRegistryService(
     }
 
     /// <summary>
-    ///     Every registration of every tenant, as a snapshot. Used by <c>BufferData</c> to tell whether key-less edge
-    ///     buffer chunks written before AB#11771 have exactly one possible owner on this adapter.
+    ///     Every registration of every tenant, as a snapshot - but only when the registry is settled: no registration,
+    ///     update or unregistration runs right now, no pipeline failed to register, and the set of registrations has
+    ///     not changed for <paramref name="settlePeriod" />. Used by <c>BufferData</c> to tell whether key-less edge
+    ///     buffer chunks written before AB#11771 have exactly one possible owner on this adapter (AB#11771): a snapshot
+    ///     taken while a batch registers pipeline by pipeline, or while a changed pipeline is unregistered before it
+    ///     is registered again, may miss a pipeline and must not be used for that decision.
     /// </summary>
-    internal IReadOnlyCollection<PipelineRegistration> GetAllPipelineRegistrations()
+    internal bool TryGetSettledPipelineRegistrations(TimeSpan settlePeriod,
+        [NotNullWhen(true)] out IReadOnlyCollection<PipelineRegistration>? registrations,
+        [NotNullWhen(false)] out string? notSettledReason)
     {
-        return _pipelineRegistrationsById.Values.ToList();
+        registrations = null;
+        if (!_registryLock.Wait(0))
+        {
+            notSettledReason = "a pipeline registration or configuration update is running";
+            return false;
+        }
+
+        try
+        {
+            if (!_failedRegistrations.IsEmpty)
+            {
+                notSettledReason = $"{_failedRegistrations.Count} pipeline registration(s) failed";
+                return false;
+            }
+
+            var sinceLastChange = GetUtcNow() - _lastChangedAt;
+            if (sinceLastChange < settlePeriod)
+            {
+                notSettledReason =
+                    $"the pipeline registrations changed {sinceLastChange.TotalSeconds:0} s ago (settle period {settlePeriod.TotalSeconds:0} s)";
+                return false;
+            }
+
+            registrations = _pipelineRegistrationsById.Values.ToList();
+            notSettledReason = null;
+            return true;
+        }
+        finally
+        {
+            _registryLock.Release();
+        }
+    }
+
+    private DateTimeOffset GetUtcNow()
+    {
+        return (serviceProvider.GetService(typeof(TimeProvider)) as TimeProvider ?? TimeProvider.System).GetUtcNow();
+    }
+
+    private void MarkChanged()
+    {
+        _lastChangedAt = GetUtcNow();
     }
 
     /// <inheritdoc />

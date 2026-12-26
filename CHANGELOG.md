@@ -14,8 +14,12 @@ collect under `Unreleased` until the next communication release train.
   and pipeline id), every key has its own open chunk and its own flush schedule, all due flushes run on every tick, and
   scheduling a key again replaces only that key and keeps its last flush time. Buffer files written before the fix
   (chunks without a key) stay readable: they are flushed by the adapter's only `BufferData` pipeline; with several
-  `BufferData` pipelines they stay on disk untouched and each flush logs a warning until only one runs. One
-  `BufferData` node per pipeline is supported (two nodes in one pipeline share that pipeline's buffer).
+  `BufferData` pipelines they stay on disk untouched and each flush logs a warning until only one runs. The adapter
+  hands them over only when its pipeline registrations are settled (no registration running, none failed, unchanged
+  for two minutes) and the buffer holds no chunk of another pipeline, so a flush during a part-filled registration
+  cannot take them. Chunks of a pipeline that no longer runs (deleted, re-created with another id, deployed without
+  its `BufferData` node) are not sent after a restart; every flush logs a warning naming them. One `BufferData` node
+  per pipeline is supported (two nodes in one pipeline share that pipeline's buffer).
 
 ### Changed
 
