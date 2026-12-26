@@ -21,7 +21,7 @@ public class BufferSchedulerTests
     public void ScheduledRun_WhenThePipelineFailsOnPurpose_RunsAgainOnlyAfterTheBufferTime()
     {
         var runs = 0;
-        _scheduler.ScheduleOrReplace(() =>
+        _scheduler.ScheduleOrReplace("tenant/pipeline", () =>
         {
             runs++;
             throw new PipelineFailedOnPurposeException("Fail@1[1]", "no gap requests sent", null);
@@ -43,7 +43,7 @@ public class BufferSchedulerTests
     public void ScheduledRun_WhenTheActionCrashes_LogsAnErrorAndRetriesOnTheNextTick()
     {
         var runs = 0;
-        _scheduler.ScheduleOrReplace(() =>
+        _scheduler.ScheduleOrReplace("tenant/pipeline", () =>
         {
             runs++;
             throw new InvalidOperationException("crash");
@@ -55,6 +55,59 @@ public class BufferSchedulerTests
 
         Assert.Equal(2, runs);
         Assert.Equal(2, _logger.ErrorCount);
+    }
+
+    [Fact]
+    public void RunDueTask_WithTwoBufferKeys_RunsBothFlushesOnEveryDueTick()
+    {
+        // AB#11771: the old scheduler ran only the head of one queue and dropped it once a second entry waited.
+        var runsA = 0;
+        var runsB = 0;
+        _scheduler.ScheduleOrReplace("tenant/a", () => { runsA++; return Task.CompletedTask; }, BufferTime);
+        _scheduler.ScheduleOrReplace("tenant/b", () => { runsB++; return Task.CompletedTask; }, BufferTime);
+
+        _scheduler.RunDueTask();
+        _clock.Advance(BufferTime);
+        _scheduler.RunDueTask();
+        _clock.Advance(BufferTime);
+        _scheduler.RunDueTask();
+
+        Assert.Equal(3, runsA);
+        Assert.Equal(3, runsB);
+    }
+
+    [Fact]
+    public void ScheduleOrReplace_OfAScheduledKey_ReplacesOnlyThatKeyAndKeepsItsLastExecution()
+    {
+        var runsA = 0;
+        var runsAReplaced = 0;
+        var runsB = 0;
+        _scheduler.ScheduleOrReplace("tenant/a", () => { runsA++; return Task.CompletedTask; }, BufferTime);
+        _scheduler.ScheduleOrReplace("tenant/b", () => { runsB++; return Task.CompletedTask; }, BufferTime);
+        _scheduler.RunDueTask();
+
+        // re-registration / configuration update of A: new action, same interval
+        _scheduler.ScheduleOrReplace("tenant/a", () => { runsAReplaced++; return Task.CompletedTask; }, BufferTime);
+        _scheduler.RunDueTask(); // not due yet: the last execution of A was kept
+        _clock.Advance(BufferTime);
+        _scheduler.RunDueTask();
+
+        Assert.Equal(1, runsA);
+        Assert.Equal(1, runsAReplaced);
+        Assert.Equal(2, runsB);
+    }
+
+    [Fact]
+    public void RunDueTask_WhenOneKeyCrashes_StillRunsTheOtherKeys()
+    {
+        var runsB = 0;
+        _scheduler.ScheduleOrReplace("tenant/a", () => throw new InvalidOperationException("crash"), BufferTime);
+        _scheduler.ScheduleOrReplace("tenant/b", () => { runsB++; return Task.CompletedTask; }, BufferTime);
+
+        _scheduler.RunDueTask();
+
+        Assert.Equal(1, runsB);
+        Assert.Equal(1, _logger.ErrorCount);
     }
 
     private sealed class ManualTimeProvider : TimeProvider
