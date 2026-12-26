@@ -15,11 +15,11 @@
         <NoWarn>1701;1702;CS8002</NoWarn>
         <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
         <GenerateDocumentationFile>true</GenerateDocumentationFile>
-        <!-- net10.0 only — netstandard2.0 was dropped across the platform in
+        <!-- net11.0 only — netstandard2.0 was dropped across the platform in
              Phase 3 (no consumer needs it anymore). Sdk.Pipeline never
              actually multi-targeted in practice anyway; the netstandard2.0
              leg silently produced no output. -->
-        <TargetFramework>net10.0</TargetFramework>
+        <TargetFramework>net11.0</TargetFramework>
     </PropertyGroup>
 
     <ItemGroup>
@@ -47,8 +47,8 @@
              must stay at the Roslyn version shipped by the pinned .NET SDK (10.0.201 = Roslyn 5.3.0); a newer version fails
              every consumer build with CS9057. -->
         <PackageReference Include="Microsoft.CodeAnalysis.CSharp.Scripting" Version="5.3.0" />
-        <PackageReference Include="Microsoft.Extensions.Hosting" Version="10.0.15" />
-        <PackageReference Include="Microsoft.Extensions.Http" Version="10.0.15" />
+        <PackageReference Include="Microsoft.Extensions.Hosting" Version="11.0.1" />
+        <PackageReference Include="Microsoft.Extensions.Http" Version="11.0.1" />
         <PackageReference Include="NJsonSchema" Version="11.6.2" />
         <PackageReference Include="NLog.Extensions.Logging" Version="6.3.0" />
         <PackageReference Include="YamlDotNet" Version="18.1.2" />

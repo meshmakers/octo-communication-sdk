@@ -123,8 +123,8 @@ public class IterationParityTests
         else
         {
             // Parallel path — mirrors ForEachNode's Parallel.ForAsync usage on
-            // net10.0. (netstandard2.0 of the SDK uses Task.Run + WhenAll +
-            // SemaphoreSlim, but this test project targets net10.0 only, so
+            // net11.0. (netstandard2.0 of the SDK uses Task.Run + WhenAll +
+            // SemaphoreSlim, but this test project targets net11.0 only, so
             // Parallel.ForAsync is available unconditionally here.)
             var parallelOptions = new ParallelOptions { MaxDegreeOfParallelism = maxDop };
             await Parallel.ForAsync(0, count, parallelOptions, async (i, _) =>

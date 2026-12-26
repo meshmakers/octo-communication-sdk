@@ -14,10 +14,10 @@
         <NoWarn>1701;1702;CS8002</NoWarn>
         <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
         <GenerateDocumentationFile>true</GenerateDocumentationFile>
-        <!-- Single-target net10.0; see Sdk.Pipeline.csproj for the rationale
+        <!-- Single-target net11.0; see Sdk.Pipeline.csproj for the rationale
              (transitive netstandard2.0 incompat in upstream packages would
              silently skip the pack target). -->
-        <TargetFramework>net10.0</TargetFramework>
+        <TargetFramework>net11.0</TargetFramework>
     </PropertyGroup>
 
     <ItemGroup>
@@ -40,11 +40,11 @@
         <!-- Sdk.Common holds AssemblyMetadataReader + EnumerableExtensions used here. -->
         <PackageReference Include="Meshmakers.Octo.Sdk.Common" Version="$(OctoCoreLibVersion)" />
         <PackageReference Include="Meshmakers.Octo.Sdk.ServiceClient" Version="$(OctoCoreLibVersion)" />
-        <PackageReference Include="Microsoft.Extensions.Configuration" Version="10.0.15" />
-        <PackageReference Include="Microsoft.Extensions.DependencyInjection" Version="10.0.15" />
-        <PackageReference Include="Microsoft.Extensions.Hosting" Version="10.0.15" />
-        <PackageReference Include="Microsoft.Extensions.Logging" Version="10.0.15" />
-        <PackageReference Include="Microsoft.Extensions.Options" Version="10.0.15" />
+        <PackageReference Include="Microsoft.Extensions.Configuration" Version="11.0.1" />
+        <PackageReference Include="Microsoft.Extensions.DependencyInjection" Version="11.0.1" />
+        <PackageReference Include="Microsoft.Extensions.Hosting" Version="11.0.1" />
+        <PackageReference Include="Microsoft.Extensions.Logging" Version="11.0.1" />
+        <PackageReference Include="Microsoft.Extensions.Options" Version="11.0.1" />
         <PackageReference Include="NLog" Version="6.2.2" />
         <PackageReference Include="NLog.Extensions.Logging" Version="6.3.0" />
     </ItemGroup>

@@ -12,7 +12,7 @@
         <NoWarn>1701;1702;CS8002</NoWarn>
         <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
         <GenerateDocumentationFile>true</GenerateDocumentationFile>
-        <TargetFramework>net10.0</TargetFramework>
+        <TargetFramework>net11.0</TargetFramework>
     </PropertyGroup>
 
     <ItemGroup>
@@ -34,7 +34,7 @@
 
     <ItemGroup>
       <!-- Same version as Meshmakers.Octo.Runtime.Engine.CrateDb, which the mesh adapter loads next to this package. -->
-      <PackageReference Include="Npgsql" Version="10.0.4" />
+      <PackageReference Include="Npgsql" Version="11.0.0" />
     </ItemGroup>
 
     <ItemGroup>

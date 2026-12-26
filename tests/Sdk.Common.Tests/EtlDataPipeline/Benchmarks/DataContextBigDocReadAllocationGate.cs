@@ -78,7 +78,7 @@ public class DataContextBigDocReadAllocationGate
                           $"big (n=4000) = {allocBig} bytes");
 
         // Frozen absolute ceiling. The targeted zero-copy read detaches one small element and
-        // measures ≈ 1.5 KB/call on net10.0, INDEPENDENT of document size (small n=100 and big
+        // measures ≈ 1.5 KB/call on net11.0, INDEPENDENT of document size (small n=100 and big
         // n=4000 both ≈ 1536 bytes). A regression that materializes the whole document per read
         // would allocate orders of magnitude more, far past the 50 KB ceiling. Absolute rather than
         // relative-to-allocSmall so creep that inflates both measurements equally cannot hide.
