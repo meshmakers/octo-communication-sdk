@@ -72,7 +72,7 @@ change did not happen:**
 
 1. Build (`dotnet build -c DebugL`). An **incremental** build can skip the pack target and leave a
    **stale `.nupkg` next to a fresh DLL** — always verify the package actually carries the new
-   assembly (`unzip -p <nupkg> lib/net10.0/<Assembly>.dll | shasum` against the built one) before
+   assembly (`unzip -p <nupkg> lib/net11.0/<Assembly>.dll | shasum` against the built one) before
    trusting a downstream test result.
 2. Copy every `Meshmakers.*.999.0.0.nupkg` from `*/bin/DebugL/` into `dev/nuget/` — that is the feed
    the consumer repos restore from under DebugL (`Copy-NuGetPackages` in octo-tools does this).
@@ -99,7 +99,7 @@ scalar round-trip contract with Newtonsoft as the oracle. CI runs every test pro
 
 These rules bind new and changed code. Known exceptions in existing code are named in the linked docs.
 
-- Target framework `net10.0` only; nullable reference types are on and warnings are errors.
+- Target framework `net11.0` only; nullable reference types are on and warnings are errors.
 - **Pipeline data is System.Text.Json and path-only.** Nodes use `IDataContext`, no Newtonsoft types and no
   `JsonSerializerOptions` on an `IDataContext` call; dynamic boxing goes only through `JsonScalar.ToClr` without
   integer coercion, and a change to typed integer reads keeps `Sdk.Common.PipelineParityTests` green, including its

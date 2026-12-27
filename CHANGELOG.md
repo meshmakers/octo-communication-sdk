@@ -7,6 +7,16 @@ collect under `Unreleased` until the next communication release train.
 
 ### Fixed
 
+- AB#9580: the `Math@1` node (operation `Round`, both rounding modes) gives the same results on .NET 11 as before. .NET 11
+  rounds the exact binary value in `Math.Round(double, int)` (2.675 became 2.67) and converts the exact binary value in
+  `(decimal)double` (1.005 stayed 1.00499999... for `HalfUp`); the node now scales, rounds to even and scales back as
+  .NET 10 did, and converts with 15 significant digits for `HalfUp` (both through `LegacyNumeric` of mm-common). NaN, Infinity and values of 1e16 or more stay unchanged
+  for `ToEven`; `HalfUp` still skips them with a warning; more than 15 places for `ToEven` still fails.
+
+- AB#9580: on .NET 11 a background service failure now ends the host with a non-zero exit code, also for a hosted service
+  the adapter's background service watch cannot see: the .NET 11 host stops itself on the exception and rethrows it from
+  `StopAsync`, where .NET 10 swallowed it. This is the behaviour the watch exists for and what Kubernetes needs to restart the pod.
+
 - Two `BufferData@1` pipelines on one adapter no longer mix or lose their data (AB#11771). Before, the adapter had one
   flush queue and one shared open buffer chunk: only the pipeline registered last was flushed (a re-registration,
   configuration update or debug toggle moved the flush to the other one), and its flush sent the other pipeline's

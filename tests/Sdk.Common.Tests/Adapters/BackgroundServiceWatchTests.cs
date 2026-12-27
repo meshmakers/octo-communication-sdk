@@ -79,9 +79,28 @@ public sealed class BackgroundServiceWatchTests
 
         var hostOptions = host.Services.GetRequiredService<IOptions<HostOptions>>().Value;
 
-        await RunWatchedWithinTimeoutAsync(host);
+        // .NET 11 (Microsoft.Extensions.Hosting Host.cs v11.0.1:385-425): with StopHost the host stops itself on a
+        // background service exception and then rethrows that exception from StopAsync, so the process exits
+        // non-zero. Earlier versions swallowed it. A crashed background service must end the process with a
+        // non-zero exit code (that is what Kubernetes needs), so the propagated exception is the expected result.
+        var failure = await Assert.ThrowsAsync<HttpRequestException>(() => RunWatchedWithinTimeoutAsync(host));
 
+        Assert.Contains(FailureReason, failure.Message, StringComparison.Ordinal);
         Assert.Equal(BackgroundServiceExceptionBehavior.StopHost, hostOptions.BackgroundServiceExceptionBehavior);
+    }
+
+    [Fact]
+    public async Task ANormalShutdownWithoutABackgroundServiceExceptionCompletesWithoutException()
+    {
+        using var host = BuildHost(services =>
+        {
+            services.AddHostedService<RunsUntilStoppedService>();
+            services.AddHostedService<StopsWhenStartedService>();
+        });
+
+        var runFailure = await Record.ExceptionAsync(() => RunWatchedWithinTimeoutAsync(host));
+
+        Assert.Null(runFailure);
     }
 
     [Theory]

@@ -31,8 +31,10 @@ Microsoft.Extensions.Hosting adds its own `Hosting failed to start` ERROR line b
 
 ## Background services
 
-A faulted `BackgroundService` does not make the host throw: under `BackgroundServiceExceptionBehavior.StopHost`
-the host logs it, stops as if asked to and `Run` returns normally. One that throws an
+Before .NET 11 a faulted `BackgroundService` did not make the host throw: under
+`BackgroundServiceExceptionBehavior.StopHost` the host logged it, stopped as if asked to and `Run` returned
+normally. From .NET 11 the host rethrows the exception from its stop, so `Run` throws and the process ends
+with a non-zero exit code even for a service the watch cannot see. One that throws an
 `OperationCanceledException` of its own (an `HttpClient` timeout) ends with a cancelled `ExecuteTask`,
 exactly like one stopped by the shutdown. The builders therefore run the host through
 `BackgroundServiceWatch` (`src/Sdk.Adapters/BackgroundServiceWatch.cs`):
@@ -55,7 +57,8 @@ exactly like one stopped by the shutdown. The builders therefore run the host th
   with 1.
 - The watch takes over only when every `IHostedService` resolves to the same instance twice. A hosted
   service registered as transient is another instance than the one the host starts; the watch cannot see
-  it, so `StopHost` stays with the host and a fault of that service ends with 0, as before. An adapter
+  it, so `StopHost` stays with the host: since .NET 11 the host rethrows the fault and the process ends
+  with a non-zero exit code (it ended with 0 before .NET 11). An adapter
   that configured `Ignore` keeps running after a fault, as it asked for, and ends with 1 when it is stopped
   later.
 
