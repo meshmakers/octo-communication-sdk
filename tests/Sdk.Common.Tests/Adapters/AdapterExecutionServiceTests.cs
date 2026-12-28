@@ -6,6 +6,7 @@ using Meshmakers.Octo.ConstructionKit.Contracts;
 using Meshmakers.Octo.Sdk.Common.Adapters;
 using Meshmakers.Octo.Sdk.Common.Services;
 using Meshmakers.Octo.Sdk.ServiceClient.CommunicationControllerServices;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Options;
 
@@ -1024,5 +1025,122 @@ public class AdapterExecutionServiceTests
         Assert.Equal(4, attempts);
         Assert.True(stopwatch.Elapsed + reconnectLoopDelay < TimeSpan.FromSeconds(10),
             $"registered after {stopwatch.Elapsed} plus at most {reconnectLoopDelay} of the reconnect loop");
+    }
+
+    // ---- Registration timeout from the adapter options (AB#11848) ----
+
+    private AdapterExecutionService CreateServiceWith(AdapterOptions options) =>
+        new(_hubClient, Options.Create(options), _adapterService, _callbackService,
+            new AdapterLifetimeManagement(A.Fake<IHostApplicationLifetime>()), _pipelineRegistryService,
+            _executionReporter);
+
+    [Fact]
+    public void HubRegistrationTimeout_DefaultsTo300Seconds()
+    {
+        Assert.Equal(TimeSpan.FromSeconds(300), new AdapterOptions().HubRegistrationTimeout);
+        Assert.Equal(TimeSpan.FromSeconds(300), CreateServiceWith(new AdapterOptions()).RegisterInvokeTimeout);
+    }
+
+    [Fact]
+    public void HubRegistrationTimeout_ConfiguredValue_IsTheRegisterInvokeTimeout()
+    {
+        var options = new AdapterOptions();
+        new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?> { ["Adapter:HubRegistrationTimeout"] = "00:12:30" })
+            .Build()
+            .GetSection("Adapter")
+            .Bind(options);
+
+        Assert.Equal(TimeSpan.FromSeconds(750), options.HubRegistrationTimeout);
+        Assert.Equal(TimeSpan.FromSeconds(750), CreateServiceWith(options).RegisterInvokeTimeout);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(-5)]
+    public void HubRegistrationTimeout_NotPositive_FallsBackToTheDefault(int seconds)
+    {
+        var service = CreateServiceWith(new AdapterOptions { HubRegistrationTimeout = TimeSpan.FromSeconds(seconds) });
+
+        Assert.Equal(AdapterOptions.DefaultHubRegistrationTimeout, service.RegisterInvokeTimeout);
+    }
+
+    [Fact]
+    public async Task Register_ConfiguredTimeout_BoundsEachAttempt()
+    {
+        var service = CreateServiceWith(new AdapterOptions
+        {
+            AdapterRtId = OctoObjectId.GenerateNewId().ToString(),
+            AdapterCkTypeId = "System.Communication/Adapter",
+            DedicatedTenantId = "testTenant",
+            HubRegistrationTimeout = TimeSpan.FromMilliseconds(200)
+        });
+        service.RegistrationRetryBaseDelay = TimeSpan.FromMilliseconds(1);
+        Func<bool, Task>? reconnect = null;
+        A.CallTo(() => _hubClient.StartAsync(A<Func<bool, Task>>._, A<CancellationToken>._))
+            .Invokes((Func<bool, Task> func, CancellationToken _) => reconnect = func)
+            .Returns(Task.CompletedTask);
+        // The controller never answers.
+        A.CallTo(() => _hubClient.RegisterAdapterAsync(A<RtEntityId>._))
+            .Returns(new TaskCompletionSource<AdapterConfigurationDto>().Task);
+        await service.StartAsync(CancellationToken.None);
+        Assert.NotNull(reconnect);
+
+        var stopwatch = System.Diagnostics.Stopwatch.StartNew();
+        var exception = await Record.ExceptionAsync(() => reconnect(true));
+        stopwatch.Stop();
+
+        // Three attempts of 200 ms each, not 3 x 300 s.
+        Assert.IsType<TimeoutException>(exception);
+        Assert.InRange(stopwatch.Elapsed, TimeSpan.FromMilliseconds(550), TimeSpan.FromSeconds(10));
+    }
+
+    [Fact]
+    public async Task Register_AfterATimeout_WaitsForTheRunningCallInsteadOfSendingANewOne()
+    {
+        var reconnect = await RegisteredReconnectFunctionAsync();
+        _service.RegisterInvokeTimeout = TimeSpan.FromMilliseconds(300);
+        var answer = new TaskCompletionSource<AdapterConfigurationDto>();
+        var calls = 0;
+        A.CallTo(() => _hubClient.RegisterAdapterAsync(A<RtEntityId>._))
+            .ReturnsLazily(() =>
+            {
+                calls++;
+                return answer.Task;
+            });
+        // The controller answers the first call during the second attempt.
+        _service.RegistrationRetryBaseDelay = TimeSpan.FromMilliseconds(50);
+        _ = Task.Delay(TimeSpan.FromMilliseconds(400), TestContext.Current.CancellationToken).ContinueWith(_ => answer.SetResult(CreateTestAdapterConfiguration()),
+            TestContext.Current.CancellationToken);
+
+        await reconnect(true);
+
+        Assert.Equal(1, calls);
+        Assert.True(_registrationState.IsRegistered);
+    }
+
+    [Fact]
+    public async Task Register_RunningCallFailsAfterATimeout_NextAttemptSendsANewCall()
+    {
+        var reconnect = await RegisteredReconnectFunctionAsync();
+        _service.RegisterInvokeTimeout = TimeSpan.FromMilliseconds(300);
+        var firstAnswer = new TaskCompletionSource<AdapterConfigurationDto>();
+        var calls = 0;
+        A.CallTo(() => _hubClient.RegisterAdapterAsync(A<RtEntityId>._))
+            .ReturnsLazily(() =>
+            {
+                calls++;
+                return calls == 1 ? firstAnswer.Task : Task.FromResult(CreateTestAdapterConfiguration());
+            });
+        // Attempt 1 times out; the call then fails, so attempt 2 sees the failure and attempt 3 sends a new call.
+        _service.RegistrationRetryBaseDelay = TimeSpan.FromMilliseconds(1);
+        _ = Task.Delay(TimeSpan.FromMilliseconds(450), TestContext.Current.CancellationToken)
+            .ContinueWith(_ => firstAnswer.SetException(new InvalidOperationException("Tenant not enabled")),
+                TestContext.Current.CancellationToken);
+
+        await reconnect(true);
+
+        Assert.Equal(2, calls);
+        Assert.True(_registrationState.IsRegistered);
     }
 }

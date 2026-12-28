@@ -7,6 +7,12 @@ collect under `Unreleased` until the next communication release train.
 
 ### Fixed
 
+- AB#11848: adapters with many pipelines register at the adapter hub again. The wait for the controller's answer to the
+  register call is now the adapter option `Adapter:HubRegistrationTimeout` (`OCTO_ADAPTER__HUBREGISTRATIONTIMEOUT`)
+  with a default of 5 minutes instead of a fixed 90 seconds, which adapters with about 17 pipelines exceeded on every
+  attempt. After a timeout the next attempt waits for the answer of the call that is still running on the controller
+  instead of sending a new call that would queue behind it.
+
 - AB#9580: the `Math@1` node (operation `Round`, both rounding modes) gives the same results on .NET 11 as before. .NET 11
   rounds the exact binary value in `Math.Round(double, int)` (2.675 became 2.67) and converts the exact binary value in
   `(decimal)double` (1.005 stayed 1.00499999... for `HalfUp`); the node now scales, rounds to even and scales back as

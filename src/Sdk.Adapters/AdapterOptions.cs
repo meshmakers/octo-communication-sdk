@@ -310,6 +310,27 @@ public class AdapterOptions
     public TimeSpan HubRegistrationRecoveryTimeout { get; set; } = TimeSpan.FromMinutes(15);
 
     /// <summary>
+    ///     Default of <see cref="HubRegistrationTimeout" />: 5 minutes.
+    /// </summary>
+    public static readonly TimeSpan DefaultHubRegistrationTimeout = TimeSpan.FromMinutes(5);
+
+    /// <summary>
+    ///     How long one registration attempt at the adapter hub waits for the communication controller's answer
+    ///     (AB#11848). The controller builds the adapter's configuration pipeline by pipeline while it handles the
+    ///     register call, so the answer of an adapter with many pipelines takes longer; with the earlier fixed bound of
+    ///     90 seconds, adapters with about 17 pipelines timed out on every attempt on a loaded controller. Defaults to
+    ///     5 minutes (<see cref="DefaultHubRegistrationTimeout" />); zero or a negative value falls back to the default.
+    ///     Environment variable <c>OCTO_ADAPTER__HUBREGISTRATIONTIMEOUT</c> (a <see cref="TimeSpan" />, e.g.
+    ///     <c>00:10:00</c>).
+    /// </summary>
+    /// <remarks>
+    ///     A timed-out attempt does not send a new register call: the controller keeps handling the first one, and a
+    ///     second call on the same connection would only queue behind it. The next attempt waits for the answer of the
+    ///     call that is still running, up to this timeout again (see <c>docs/adapter-hub-registration.md</c>).
+    /// </remarks>
+    public TimeSpan HubRegistrationTimeout { get; set; } = DefaultHubRegistrationTimeout;
+
+    /// <summary>
     ///     Lets a dedicated adapter start without the communication controller: it stores the last configuration it
     ///     applied in <see cref="OfflineConfigurationFilePath" />, starts its pipelines from that file and connects in the
     ///     background; the first registration applies only the differences. Defaults to false. Environment variable

@@ -113,6 +113,20 @@ old connection to come back; after a controller restart or a tenant update, when
 connection, three such attempts delayed the registration by 70–100 s. Worst case now: two in-place back-offs (1 s +
 2 s) while the connection is alive, then the loop's delay of at most 4 s.
 
+**Timeout per attempt: `Adapter:HubRegistrationTimeout`** (`OCTO_ADAPTER__HUBREGISTRATIONTIMEOUT`, a `TimeSpan`
+such as `00:10:00`; default **5 minutes**, zero or negative falls back to the default; AB#11848). Each attempt waits
+that long for the controller's answer (`RegisterInvokeTimeout`). The controller builds the adapter's configuration
+pipeline by pipeline inside the register call, so the answer takes longer the more pipelines the adapter has; the
+earlier fixed 90 s made adapters with about 17 pipelines time out on every attempt on a loaded controller.
+
+**A timed-out attempt sends no new register call.** The controller keeps handling a call whose client-side wait ended,
+and SignalR runs one call per client at a time, so a second call would only queue behind the first and make the
+controller build the configuration twice. The next attempt waits for the answer of the call that is still running,
+again up to the timeout; only when that call fails (or the connection drops) does an attempt send a new call. Worst
+case on one connection: `RegistrationMaxAttempts` × the timeout (15 minutes by default) for one call, then the
+failure goes back to the reconnect loop. A configuration push the controller sends while the call runs stays parked
+and is applied after the call's answer.
+
 Failed attempts log at **Error**, not Warn, on purpose: the adapter log carries WARN-level
 `[Audit:DataPermissions.ReadViolation]` noise by the dozen per pipeline run and rotates the startup
 log away within the hour, which is why this was missed twice.
@@ -120,7 +134,8 @@ log away within the hour, which is why this was missed twice.
 Tests: `Sdk.Common.Tests/Adapters/AdapterExecutionServiceTests` (a reconnect whose first registration
 throws ends registered; all attempts failing marks not-registered and rethrows; a dead connection is handed back
 at once, also when it drops after a failed attempt; re-registration within 10 s after a controller restart with the
-production back-off) and
+production back-off; the timeout default of 300 s and the configured value; after a timeout the next attempt waits for
+the running call and sends a new one only after that call failed) and
 `Sdk.Common.Tests/Adapters/AdapterHubRegistrationReadinessTests` (readiness matrix, recovery timing,
 never-registered guard, and a connection state that cannot be read: it counts as an outage, the
 service keeps sampling and restarts only after the timeout).
