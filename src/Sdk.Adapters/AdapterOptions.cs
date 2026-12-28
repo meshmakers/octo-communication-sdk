@@ -315,8 +315,8 @@ public class AdapterOptions
     public static readonly TimeSpan DefaultHubRegistrationTimeout = TimeSpan.FromMinutes(5);
 
     /// <summary>
-    ///     How long one registration attempt at the adapter hub waits for the communication controller's answer
-    ///     (AB#11848). The controller builds the adapter's configuration pipeline by pipeline while it handles the
+    ///     How long one registration attempt at the adapter hub waits for the communication controller's answer.
+    ///     The controller builds the adapter's configuration pipeline by pipeline while it handles the
     ///     register call, so the answer of an adapter with many pipelines takes longer; with the earlier fixed bound of
     ///     90 seconds, adapters with about 17 pipelines timed out on every attempt on a loaded controller. Defaults to
     ///     5 minutes (<see cref="DefaultHubRegistrationTimeout" />); zero or a negative value falls back to the default.

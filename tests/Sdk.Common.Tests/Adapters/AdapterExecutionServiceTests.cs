@@ -889,10 +889,14 @@ public class AdapterExecutionServiceTests
                 // callback itself returns immediately (the apply runs on a background task).
                 _service.AdapterConfigurationUpdatedAsync("testTenant", pushConfiguration)
                     .GetAwaiter().GetResult();
-                // Keep the register invoke in flight long enough for the push's background task
-                // to reach the configuration update lock.
-                Thread.Sleep(300);
-                return Task.FromResult(CreateTestAdapterConfiguration());
+                // Keep the register invoke in flight until the push's background task has parked its
+                // update; a fixed delay lost that race on a loaded machine.
+                var pushParked = SpinWait.SpinUntil(() => _service.HasPendingConfigurationUpdate,
+                    TimeSpan.FromSeconds(10));
+                return pushParked
+                    ? Task.FromResult(CreateTestAdapterConfiguration())
+                    : Task.FromException<AdapterConfigurationDto>(
+                        new TimeoutException("The reconcile push was not parked within 10 s"));
             });
 
         A.CallTo(() => _adapterService.StartupAsync(A<AdapterStartup>._,
@@ -1027,7 +1031,7 @@ public class AdapterExecutionServiceTests
             $"registered after {stopwatch.Elapsed} plus at most {reconnectLoopDelay} of the reconnect loop");
     }
 
-    // ---- Registration timeout from the adapter options (AB#11848) ----
+    // ---- Registration timeout from the adapter options ----
 
     private AdapterExecutionService CreateServiceWith(AdapterOptions options) =>
         new(_hubClient, Options.Create(options), _adapterService, _callbackService,

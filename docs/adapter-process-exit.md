@@ -42,12 +42,22 @@ exactly like one stopped by the shutdown. The builders therefore run the host th
 - Once the host has started, it attaches a continuation to every background service's `ExecuteTask`. An
   `ExecuteTask` that faults, or is cancelled while `ApplicationStopping` is not yet signalled, ended on
   its own; one cancelled after the stop was requested ended because of the shutdown and is no failure.
-- After the run, or when the run ends with an `OperationCanceledException` (a start cancelled by a stop
-  request), the watch waits for the continuations of the services that ended and raises an
+- After the run, or when the run ends with an exception (a start cancelled by a stop request, or the end of a
+  background service the host rethrows from its stop), the watch waits for the continuations of the services
+  that ended and raises an
   `InvalidOperationException` for the first faulted service, else for the first service that cancelled
   itself. Its message names the service type and the original exception's type and message, and the guard
   logs it as its one ERROR line and ends with 1. A fault that is or wraps an `OperationCanceledException`
   is a fault: the guard never reads the raised exception as a shutdown.
+- `RunAsync` awaits those continuations, it never blocks on them: the code after the host's run can
+  run inline on the thread that is completing a service's `ExecuteTask`, before that thread has run the
+  watch's continuation, and a blocking wait there waited for itself, so about one normal shutdown in 25 never
+  returned. `Run` blocks the thread that called it, which never completes a service's task, so it waits.
+- A service that ends before the host has started ends while `StopHost` is still in force: the host
+  signals the stop and rethrows the end from its stop, so the watch's continuation sees a stop request. The
+  watch therefore also reads the exception the run ends with: a faulted service is named as always, and a
+  cancelled service whose cancellation is the exception the host rethrew cancelled itself (the host leaves out
+  a cancellation once a stop was requested) and is named as well.
 - 🔴 After the start, the watch, not the host, stops the host on such an end. If the host stopped first,
   the stop request would already be signalled when the watch's continuation runs, and a service that
   cancelled itself would read as stopped by the shutdown. So when the host has started, the watch sets the
@@ -63,9 +73,9 @@ exactly like one stopped by the shutdown. The builders therefore run the host th
   later.
 
 Microsoft.Extensions.Hosting adds its own `BackgroundService failed` ERROR line before the guard's.
-Not distinguished: a service that cancels itself before the host has started reads as stopped by the
-shutdown, because `StopHost` has already signalled the stop when the watch starts watching (only a fault
-is seen).
+Not distinguished: a service that cancels itself before the host has started with a task cancelled without an
+`OperationCanceledException` of its own (the host then rethrows a new `TaskCanceledException`) reads as stopped by
+the shutdown.
 
 ## Tests
 

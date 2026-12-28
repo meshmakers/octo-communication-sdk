@@ -13,6 +13,11 @@ collect under `Unreleased` until the next communication release train.
   attempt. After a timeout the next attempt waits for the answer of the call that is still running on the controller
   instead of sending a new call that would queue behind it.
 
+- AB#11849: an adapter run through the background service watch no longer hangs in about one of 25 normal shutdowns
+  of `WebAdapterBuilder` (`RunAsync`): the watch waited for its own continuation on the thread that was completing it.
+  A background service that faults or cancels itself before the host has started now also fails the run naming the
+  service and the reason, instead of ending with the host's raw exception.
+
 - AB#9580: the `Math@1` node (operation `Round`, both rounding modes) gives the same results on .NET 11 as before. .NET 11
   rounds the exact binary value in `Math.Round(double, int)` (2.675 became 2.67) and converts the exact binary value in
   `(decimal)double` (1.005 stayed 1.00499999... for `HalfUp`); the node now scales, rounds to even and scales back as

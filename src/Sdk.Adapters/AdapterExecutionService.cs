@@ -218,7 +218,7 @@ public class AdapterExecutionService : IAdapterHubCallbacks
     /// blocked silently for six minutes — the SignalR watchdog does not cover it because the
     /// connection state stays Connected — and nothing in the log pointed at the stall. On
     /// timeout the start loop retries visibly; registration is idempotent on the controller.
-    /// Set from <see cref="AdapterOptions.HubRegistrationTimeout"/> (default 5 minutes, AB#11848: the fixed 90 s
+    /// Set from <see cref="AdapterOptions.HubRegistrationTimeout"/> (default 5 minutes; the fixed 90 s
     /// were too short for adapters with many pipelines).
     /// </summary>
     internal TimeSpan RegisterInvokeTimeout { get; set; }
@@ -253,6 +253,21 @@ public class AdapterExecutionService : IAdapterHubCallbacks
 
     private readonly object _pendingConfigurationGate = new();
     private (string TenantId, AdapterConfigurationDto Configuration)? _pendingConfigurationUpdate;
+
+    /// <summary>
+    /// Whether a configuration update waits in the pending slot. Tests wait on it instead of on a fixed delay, so a
+    /// push is parked before the code under test runs.
+    /// </summary>
+    internal bool HasPendingConfigurationUpdate
+    {
+        get
+        {
+            lock (_pendingConfigurationGate)
+            {
+                return _pendingConfigurationUpdate != null;
+            }
+        }
+    }
 
     private async Task ApplyConfigurationUpdateAsync(string tenantId, AdapterConfigurationDto adapterConfiguration)
     {
@@ -501,7 +516,7 @@ public class AdapterExecutionService : IAdapterHubCallbacks
                 {
                     var rtEntityId = GetAdapterRtEntityId();
 
-                    // The register call of an earlier attempt that timed out but is still running (AB#11848). The
+                    // The register call of an earlier attempt that timed out but is still running. The
                     // controller keeps handling a call whose client-side wait ended, and SignalR runs one call per
                     // client at a time: a new call would only queue behind it and cost the controller a second
                     // build of the configuration. The next attempt therefore waits for this call's answer instead.

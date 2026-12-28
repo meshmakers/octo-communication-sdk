@@ -114,7 +114,7 @@ connection, three such attempts delayed the registration by 70–100 s. Worst ca
 2 s) while the connection is alive, then the loop's delay of at most 4 s.
 
 **Timeout per attempt: `Adapter:HubRegistrationTimeout`** (`OCTO_ADAPTER__HUBREGISTRATIONTIMEOUT`, a `TimeSpan`
-such as `00:10:00`; default **5 minutes**, zero or negative falls back to the default; AB#11848). Each attempt waits
+such as `00:10:00`; default **5 minutes**, zero or negative falls back to the default). Each attempt waits
 that long for the controller's answer (`RegisterInvokeTimeout`). The controller builds the adapter's configuration
 pipeline by pipeline inside the register call, so the answer takes longer the more pipelines the adapter has; the
 earlier fixed 90 s made adapters with about 17 pipelines time out on every attempt on a loaded controller.
