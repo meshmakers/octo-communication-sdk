@@ -86,6 +86,10 @@ public class AdapterExecutionService : IAdapterHubCallbacks
         _pipelineSchemaGenerator = pipelineSchemaGenerator;
         _registrationState = registrationState ?? new AdapterHubRegistrationState();
         _configurationStore = configurationStore;
+        var registrationTimeout = adapterOptions.Value.HubRegistrationTimeout;
+        RegisterInvokeTimeout = registrationTimeout > TimeSpan.Zero
+            ? registrationTimeout
+            : AdapterOptions.DefaultHubRegistrationTimeout;
 
         // AdapterLifetimeManagement is used to stop the adapter from an external source
         // it only needs to be created via DI container and is then accessed from the outside
@@ -214,8 +218,10 @@ public class AdapterExecutionService : IAdapterHubCallbacks
     /// blocked silently for six minutes — the SignalR watchdog does not cover it because the
     /// connection state stays Connected — and nothing in the log pointed at the stall. On
     /// timeout the start loop retries visibly; registration is idempotent on the controller.
+    /// Set from <see cref="AdapterOptions.HubRegistrationTimeout"/> (default 5 minutes; the fixed 90 s
+    /// were too short for adapters with many pipelines).
     /// </summary>
-    internal TimeSpan RegisterInvokeTimeout { get; set; } = TimeSpan.FromSeconds(90);
+    internal TimeSpan RegisterInvokeTimeout { get; set; }
 
     /// <summary>
     /// How often a single (re)connect attempt tries to register at the adapter hub before it hands
@@ -247,6 +253,21 @@ public class AdapterExecutionService : IAdapterHubCallbacks
 
     private readonly object _pendingConfigurationGate = new();
     private (string TenantId, AdapterConfigurationDto Configuration)? _pendingConfigurationUpdate;
+
+    /// <summary>
+    /// Whether a configuration update waits in the pending slot. Tests wait on it instead of on a fixed delay, so a
+    /// push is parked before the code under test runs.
+    /// </summary>
+    internal bool HasPendingConfigurationUpdate
+    {
+        get
+        {
+            lock (_pendingConfigurationGate)
+            {
+                return _pendingConfigurationUpdate != null;
+            }
+        }
+    }
 
     private async Task ApplyConfigurationUpdateAsync(string tenantId, AdapterConfigurationDto adapterConfiguration)
     {
@@ -495,7 +516,48 @@ public class AdapterExecutionService : IAdapterHubCallbacks
                 {
                     var rtEntityId = GetAdapterRtEntityId();
 
+                    // The register call of an earlier attempt that timed out but is still running. The
+                    // controller keeps handling a call whose client-side wait ended, and SignalR runs one call per
+                    // client at a time: a new call would only queue behind it and cost the controller a second
+                    // build of the configuration. The next attempt therefore waits for this call's answer instead.
+                    Task<AdapterConfigurationDto>? pendingRegisterTask = null;
+
                     async Task<AdapterConfigurationDto> InvokeRegisterAsync()
+                    {
+                        var registerTask = pendingRegisterTask;
+                        if (registerTask != null)
+                        {
+                            _logger.Info("Waiting for the answer to the register call that is still running");
+                        }
+                        else
+                        {
+                            if (_configurationStore != null)
+                            {
+                                DiscardPendingConfigurationUpdate();
+                            }
+
+                            registerTask = StartRegisterCall();
+                        }
+
+                        try
+                        {
+                            var registeredConfiguration = await registerTask.WaitAsync(RegisterInvokeTimeout, cancellationToken);
+                            pendingRegisterTask = null;
+                            return registeredConfiguration;
+                        }
+                        catch (TimeoutException) when (!registerTask.IsCompleted)
+                        {
+                            pendingRegisterTask = registerTask;
+                            throw;
+                        }
+                        catch
+                        {
+                            pendingRegisterTask = null;
+                            throw;
+                        }
+                    }
+
+                    Task<AdapterConfigurationDto> StartRegisterCall()
                     {
                         var nodeDescriptorDtos = GetNodeDescriptorDtos();
                         var pipelineSchemaJson = GetPipelineSchemaJson();
@@ -515,7 +577,7 @@ public class AdapterExecutionService : IAdapterHubCallbacks
                             registerTask = _hubClient.RegisterAdapterAsync(rtEntityId);
                         }
 
-                        return await registerTask.WaitAsync(RegisterInvokeTimeout, cancellationToken);
+                        return registerTask;
                     }
 
                     // Registration is retried in place, bounded, before the failure is handed back to
@@ -541,11 +603,6 @@ public class AdapterExecutionService : IAdapterHubCallbacks
                         {
                             cancellationToken.ThrowIfCancellationRequested();
                             ThrowIfHubConnectionNotActive();
-
-                            if (_configurationStore != null)
-                            {
-                                DiscardPendingConfigurationUpdate();
-                            }
 
                             _logger.Info("Registering at adapter hub (attempt {Attempt}/{MaxAttempts})",
                                 attempt, RegistrationMaxAttempts);

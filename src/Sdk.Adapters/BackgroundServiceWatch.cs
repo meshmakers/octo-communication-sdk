@@ -11,6 +11,9 @@ namespace Meshmakers.Octo.Sdk.Common.Adapters;
 ///     itself before a shutdown was requested. Once the host has started, the watch, not the host, stops the
 ///     host on such an end when <see cref="BackgroundServiceExceptionBehavior.StopHost" /> is configured and
 ///     every hosted service is the instance the host started, so it sees the end before any stop was requested.
+///     A service that ends before the host has started is still under <see cref="BackgroundServiceExceptionBehavior.StopHost" />:
+///     the host stops itself and rethrows the end from its stop, and the watch reads that rethrown exception to name the
+///     service.
 /// </summary>
 internal sealed class BackgroundServiceWatch
 {
@@ -49,12 +52,15 @@ internal sealed class BackgroundServiceWatch
         {
             runHost();
         }
-        catch (OperationCanceledException)
+        catch (Exception hostFailure)
         {
+            RecordEndsTheHostRethrew(hostFailure);
+            Task.WaitAll(RecordingsOfEndedServices());
             ThrowIfAnyFailed();
             throw;
         }
 
+        Task.WaitAll(RecordingsOfEndedServices());
         ThrowIfAnyFailed();
     }
 
@@ -64,12 +70,17 @@ internal sealed class BackgroundServiceWatch
         {
             await runHost();
         }
-        catch (OperationCanceledException)
+        catch (Exception hostFailure)
         {
+            RecordEndsTheHostRethrew(hostFailure);
+            await Task.WhenAll(RecordingsOfEndedServices());
             ThrowIfAnyFailed();
             throw;
         }
 
+        // Awaited, never blocked on: this code can run inline on the thread that is completing a service's
+        // ExecuteTask, before that thread runs the watch's continuation on it; Task.WaitAll here would wait for itself.
+        await Task.WhenAll(RecordingsOfEndedServices());
         ThrowIfAnyFailed();
     }
 
@@ -87,6 +98,33 @@ internal sealed class BackgroundServiceWatch
             .Where(backgroundService => backgroundService.ExecuteTask != null)
             .Select(RecordEndOf)
             .ToList();
+    }
+
+    /// <summary>
+    ///     A background service that ended before the host had started ended while the host still stopped itself on
+    ///     such an end: the host signalled the stop and rethrows the end from its stop, so the watch's continuation
+    ///     already saw a stop request. The rethrown exception is the one the service ended with; a cancelled service
+    ///     found there cancelled itself, because the host leaves out a cancellation after a stop was requested.
+    /// </summary>
+    private void RecordEndsTheHostRethrew(Exception hostFailure)
+    {
+        var rethrownEnds = hostFailure is AggregateException aggregate
+            ? aggregate.Flatten().InnerExceptions
+            : (IReadOnlyCollection<Exception>)[hostFailure];
+        foreach (var backgroundService in _backgroundServices)
+        {
+            if (backgroundService.ExecuteTask is not { IsCanceled: true } cancelledTask ||
+                _servicesCancelledBeforeStop.Contains(backgroundService))
+            {
+                continue;
+            }
+
+            var cancellation = CancellationOf(cancelledTask);
+            if (rethrownEnds.Any(rethrownEnd => ReferenceEquals(rethrownEnd, cancellation)))
+            {
+                _servicesCancelledBeforeStop.Enqueue(backgroundService);
+            }
+        }
     }
 
     private (Task ExecuteTask, Task EndRecording) RecordEndOf(BackgroundService backgroundService)
@@ -115,14 +153,14 @@ internal sealed class BackgroundServiceWatch
         }
     }
 
-    private void ThrowIfAnyFailed()
-    {
-        var recordingsOfEndedServices = _endRecordings
+    private Task[] RecordingsOfEndedServices() =>
+        _endRecordings
             .Where(endRecording => endRecording.ExecuteTask.IsCompleted)
             .Select(endRecording => endRecording.EndRecording)
             .ToArray();
-        Task.WaitAll(recordingsOfEndedServices);
 
+    private void ThrowIfAnyFailed()
+    {
         var faultedService = _backgroundServices.FirstOrDefault(backgroundService =>
             backgroundService.ExecuteTask is { IsFaulted: true });
         if (faultedService != null)
