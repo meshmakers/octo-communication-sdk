@@ -1,6 +1,5 @@
 using System.Collections.Concurrent;
 using System.Threading;
-using MassTransit.Monitoring.Performance;
 using Meshmakers.Common.Shared;
 using Meshmakers.Octo.Communication.Contracts.DataTransferObjects;
 using Microsoft.Extensions.Logging;

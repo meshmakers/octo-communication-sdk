@@ -1,19 +1,18 @@
 <Project Sdk="Microsoft.NET.Sdk.Web">
 
     <PropertyGroup>
-        <TargetFramework>net10.0</TargetFramework>
+        <TargetFramework>net11.0</TargetFramework>
         <Nullable>enable</Nullable>
         <ImplicitUsings>enable</ImplicitUsings>
         <Configurations>Debug;Release;DebugL</Configurations>
     </PropertyGroup>
 
     <ItemGroup>
-        <PackageReference Include="Microsoft.AspNetCore.OpenApi" Version="10.0.15" />
-        <!-- Pin transitive Microsoft.OpenApi explicitly: the floor AspNetCore.OpenApi 10.0.11 pulls in
-             falls in the vulnerable range of advisory GHSA-v5pm-xwqc-g5wc (>= 2.0.0-preview11, <= 2.7.4);
-             2.7.5 was the first patched release. NuGetAudit fails the build otherwise (warnings as errors).
-             The pin cannot move to 3.x: AspNetCore.OpenApi 10.0.11 requires Microsoft.OpenApi [2.7.5, 3.0.0). -->
-        <PackageReference Include="Microsoft.OpenApi" Version="2.13.0" />
+        <PackageReference Include="Microsoft.AspNetCore.OpenApi" Version="11.0.1" />
+        <!-- Microsoft.AspNetCore.OpenApi 11.0.x requires Microsoft.OpenApi >= 3.11.0. The explicit pin keeps the
+             version above the vulnerable range of advisory GHSA-v5pm-xwqc-g5wc (>= 2.0.0-preview11, <= 2.7.4);
+             NuGetAudit fails the build otherwise (warnings as errors). -->
+        <PackageReference Include="Microsoft.OpenApi" Version="3.11.1" />
     </ItemGroup>
 
     <ItemGroup>

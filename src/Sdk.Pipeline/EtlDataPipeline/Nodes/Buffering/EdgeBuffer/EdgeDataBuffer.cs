@@ -1,39 +1,68 @@
-﻿using LiteDB;
+using LiteDB;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
 namespace Meshmakers.Octo.Sdk.Common.EtlDataPipeline.Nodes.Buffering.EdgeBuffer;
 
 /// <summary>
-///     Class responsible for managing the chunks (LiteDatabase files)
+///     Class responsible for managing the chunks (LiteDatabase files).
 /// </summary>
+/// <remarks>
+///     One buffer serves the whole adapter, but every chunk belongs to exactly one <b>buffer key</b> (AB#11771):
+///     the <c>BufferData</c> node of a pipeline writes and reads only the chunks of its own key, so two pipelines
+///     never share an open chunk and a flush never sends another pipeline's data. Each key has its own open chunk.
+///     <para>
+///         A <c>null</c> key addresses the <b>legacy</b> chunks: chunks written by SDK versions before AB#11771
+///         carry no key (the metadata field is missing). New code never writes them;
+///         <see cref="ClaimLegacyChunks" /> hands them to one key.
+///     </para>
+/// </remarks>
 internal interface IEdgeDataBuffer<T>
 {
     /// <summary>
-    ///     Returns the latest chunk or crates a new one.
+    ///     Returns the open chunk of the key or creates a new one.
     /// </summary>
-    /// <returns></returns>
-    IChunkedDataBuffer<T> GetOrCreateOpenChunk();
+    IChunkedDataBuffer<T> GetOrCreateOpenChunk(string? bufferKey = null);
 
     /// <summary>
-    ///     Closes a chunk and makes it available for reading.
+    ///     Adds a data point to the open chunk of the key (created when missing) under the buffer's lock, so a
+    ///     concurrent <see cref="TryCloseCurrentChunk" /> of the same key cannot close the chunk in between.
     /// </summary>
-    /// <param name="dispose"></param>
-    void TryCloseCurrentChunk(bool dispose = false);
+    int AddDataPoint(string? bufferKey, DataPoint<T> dataPoint);
 
     /// <summary>
-    ///     Returns all closed chunks
+    ///     Closes the open chunk of the key and makes it available for reading.
     /// </summary>
-    /// <returns></returns>
-    IEnumerable<IDisposableChunkedDataBuffer<T>> GetClosedChunks();
+    void TryCloseCurrentChunk(string? bufferKey = null, bool dispose = false);
+
+    /// <summary>
+    ///     Returns all closed (not deleted) chunks of the key.
+    /// </summary>
+    IEnumerable<IDisposableChunkedDataBuffer<T>> GetClosedChunks(string? bufferKey = null);
 
     /// <summary>
     ///     Delete a chunk
     /// </summary>
-    /// <param name="chunk"></param>
     void DeleteChunk(IChunkedDataBuffer<T> chunk);
 
     void MarkAsSent(IChunkedDataBuffer<T> chunk);
+
+    /// <summary>
+    ///     Number of not deleted chunks without a buffer key (written before AB#11771).
+    /// </summary>
+    int CountLegacyChunks();
+
+    /// <summary>
+    ///     Assigns every not deleted chunk without a buffer key to <paramref name="bufferKey" />; an open legacy
+    ///     chunk is closed. Returns the number of chunks claimed.
+    /// </summary>
+    int ClaimLegacyChunks(string bufferKey);
+
+    /// <summary>
+    ///     Number of not deleted chunks per buffer key, for every chunk that has a key (chunks without a key are
+    ///     counted by <see cref="CountLegacyChunks" />).
+    /// </summary>
+    IReadOnlyDictionary<string, int> CountChunksByKey();
 }
 
 /// <summary>
@@ -41,15 +70,17 @@ internal interface IEdgeDataBuffer<T>
 /// </summary>
 internal class EdgeDataBuffer<T> : IEdgeDataBuffer<T>, IDisposable
 {
+    private const string LegacyKeySlot = "\0legacy";
+
     private readonly EdgeDataBufferConfiguration _config;
     private readonly ILiteDBFactory _dbFactory;
     private readonly ILogger<EdgeDataBuffer<T>> _logger;
     private readonly ILoggerFactory _loggerFactory;
     private readonly ILiteCollection<ChunkMetadata> _metadataCollection;
     private readonly LiteDatabase _metadataDatabase;
-    private Tuple<ChunkedDataBuffer<T>, ChunkMetadata>? _currentChunk;
+    private readonly Dictionary<string, Tuple<ChunkedDataBuffer<T>, ChunkMetadata>> _currentChunks = new();
+    private readonly object _lock = new();
     private bool _isDisposed;
-    private readonly SemaphoreSlim _semaphore = new(1, 1);
 
     public EdgeDataBuffer(ILoggerFactory loggerFactory, ILiteDBFactory dbFactory,
         IOptions<EdgeDataBufferConfiguration> configuration)
@@ -76,102 +107,108 @@ internal class EdgeDataBuffer<T> : IEdgeDataBuffer<T>, IDisposable
 
     public void Dispose()
     {
-        if (!_isDisposed)
+        lock (_lock)
         {
-            if (_currentChunk != null)
+            if (_isDisposed)
             {
-                _metadataCollection.Update(_currentChunk.Item2);
-                _currentChunk?.Item1.Dispose();
+                return;
             }
 
+            foreach (var current in _currentChunks.Values)
+            {
+                _metadataCollection.Update(current.Item2);
+                current.Item1.Dispose();
+            }
+
+            _currentChunks.Clear();
             _metadataDatabase.Dispose();
             _isDisposed = true;
         }
     }
 
-    public IChunkedDataBuffer<T> GetOrCreateOpenChunk()
+    public IChunkedDataBuffer<T> GetOrCreateOpenChunk(string? bufferKey = null)
     {
-        EnsureState();
-
-        try
+        lock (_lock)
         {
-            _semaphore.Wait();
-            
-            if (_currentChunk != null)
-            {
-                return _currentChunk.Item1;
-            }
-
-            var chunkMetadata = _metadataCollection.FindOne(x => x.State == ChunkedDataBufferState.Open);
-            if (chunkMetadata == null)
-            {
-                CreateNewChunk();
-            }
-            else
-            {
-                LoadCurrentChunk(chunkMetadata);
-            }
-
-            return _currentChunk!.Item1;
-
-        }
-        finally
-        {
-            _semaphore.Release();
+            EnsureState();
+            return GetOrCreateOpenChunkLocked(bufferKey).Item1;
         }
     }
 
-    public void TryCloseCurrentChunk(bool dispose = false)
+    public int AddDataPoint(string? bufferKey, DataPoint<T> dataPoint)
     {
-        EnsureState();
-
-        if (_currentChunk == null)
+        lock (_lock)
         {
-            return;
+            EnsureState();
+            return GetOrCreateOpenChunkLocked(bufferKey).Item1.AddDataPoint(dataPoint);
         }
-
-
-        var chunkMetadata = _currentChunk.Item2;
-        chunkMetadata.ClosedAt = DateTimeOffset.UtcNow;
-        chunkMetadata.State = ChunkedDataBufferState.Closed;
-
-        _logger.LogDebug("Closing current chunk: '{ChunkId}'", chunkMetadata.Id);
-
-
-        _metadataCollection.Update(chunkMetadata);
-
-        _currentChunk.Item1.Close();
-        if (dispose)
-        {
-            _currentChunk.Item1.Dispose();
-        }
-
-        _currentChunk = null;
     }
 
-    public IEnumerable<IDisposableChunkedDataBuffer<T>> GetClosedChunks()
+    public void TryCloseCurrentChunk(string? bufferKey = null, bool dispose = false)
     {
-        EnsureState();
+        lock (_lock)
+        {
+            EnsureState();
 
-        var chunks = _metadataCollection.Find(x => x.State == ChunkedDataBufferState.Closed && x.DeletedAt == null);
+            var slot = SlotOf(bufferKey);
+            if (!_currentChunks.TryGetValue(slot, out var current))
+            {
+                return;
+            }
+
+            var chunkMetadata = current.Item2;
+            chunkMetadata.ClosedAt = DateTimeOffset.UtcNow;
+            chunkMetadata.State = ChunkedDataBufferState.Closed;
+
+            _logger.LogDebug("Closing current chunk: '{ChunkId}' of buffer '{BufferKey}'", chunkMetadata.Id,
+                bufferKey);
+
+            _metadataCollection.Update(chunkMetadata);
+
+            current.Item1.Close();
+            if (dispose)
+            {
+                current.Item1.Dispose();
+            }
+
+            _currentChunks.Remove(slot);
+        }
+    }
+
+    public IEnumerable<IDisposableChunkedDataBuffer<T>> GetClosedChunks(string? bufferKey = null)
+    {
+        List<ChunkMetadata> chunks;
+        lock (_lock)
+        {
+            EnsureState();
+
+            chunks = FindByKey(bufferKey)
+                .Where(x => x.State == ChunkedDataBufferState.Closed && x.DeletedAt == null)
+                .OrderBy(x => x.CreatedAt)
+                .ToList();
+        }
 
         var logger = _loggerFactory.CreateLogger<ChunkedDataBuffer<T>>();
         foreach (var chunk in chunks)
         {
-            yield return new ChunkedDataBuffer<T>(logger, chunk, _dbFactory, BufferReceivedData);
+            var metadata = chunk;
+            yield return new ChunkedDataBuffer<T>(logger, metadata, _dbFactory, () => UpdateMetadata(metadata));
         }
     }
 
     public void DeleteChunk(IChunkedDataBuffer<T> chunk)
     {
-        EnsureState();
-
         var c = (ChunkedDataBuffer<T>)chunk;
 
-        _logger.LogDebug("Deleting chunk: '{ChunkId}'", c.Metadata.Id);
+        lock (_lock)
+        {
+            EnsureState();
 
-        c.Metadata.DeletedAt = DateTimeOffset.UtcNow;
-        _metadataCollection.Update(c.Metadata);
+            _logger.LogDebug("Deleting chunk: '{ChunkId}'", c.Metadata.Id);
+
+            c.Metadata.DeletedAt = DateTimeOffset.UtcNow;
+            _metadataCollection.Update(c.Metadata);
+        }
 
         c.Dispose();
 
@@ -180,22 +217,107 @@ internal class EdgeDataBuffer<T> : IEdgeDataBuffer<T>, IDisposable
 
     public void MarkAsSent(IChunkedDataBuffer<T> chunk)
     {
-        EnsureState();
-
         var c = (ChunkedDataBuffer<T>)chunk;
-        _logger.LogDebug("Marking chunk as sent: '{ChunkId}'", c.Metadata.Id);
-        c.Metadata.SentAt = DateTimeOffset.UtcNow;
-        _metadataCollection.Update(c.Metadata);
+
+        lock (_lock)
+        {
+            EnsureState();
+
+            _logger.LogDebug("Marking chunk as sent: '{ChunkId}'", c.Metadata.Id);
+            c.Metadata.SentAt = DateTimeOffset.UtcNow;
+            _metadataCollection.Update(c.Metadata);
+        }
     }
 
-    private void LoadCurrentChunk(ChunkMetadata chunkMetadata)
+    public int CountLegacyChunks()
+    {
+        lock (_lock)
+        {
+            EnsureState();
+            return FindByKey(null).Count(x => x.DeletedAt == null);
+        }
+    }
+
+    public int ClaimLegacyChunks(string bufferKey)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(bufferKey);
+
+        lock (_lock)
+        {
+            EnsureState();
+
+            // A legacy chunk that is open in this process (only through the key-less API) is closed first, so its
+            // file handle is released and its data count persisted.
+            if (_currentChunks.TryGetValue(LegacyKeySlot, out var legacyCurrent))
+            {
+                legacyCurrent.Item1.Close();
+                legacyCurrent.Item1.Dispose();
+                _currentChunks.Remove(LegacyKeySlot);
+            }
+
+            var claimed = 0;
+            foreach (var metadata in FindByKey(null).Where(x => x.DeletedAt == null).ToList())
+            {
+                metadata.BufferKey = bufferKey;
+                if (metadata.State == ChunkedDataBufferState.Open)
+                {
+                    metadata.State = ChunkedDataBufferState.Closed;
+                    metadata.ClosedAt = DateTimeOffset.UtcNow;
+                }
+
+                _metadataCollection.Update(metadata);
+                claimed++;
+            }
+
+            return claimed;
+        }
+    }
+
+    private Tuple<ChunkedDataBuffer<T>, ChunkMetadata> GetOrCreateOpenChunkLocked(string? bufferKey)
+    {
+        var slot = SlotOf(bufferKey);
+        if (_currentChunks.TryGetValue(slot, out var current))
+        {
+            return current;
+        }
+
+        // An open chunk of the key survives a restart in the metadata database: continue writing into it.
+        var chunkMetadata = FindByKey(bufferKey)
+            .FirstOrDefault(x => x.State == ChunkedDataBufferState.Open && x.DeletedAt == null);
+
+        current = chunkMetadata == null ? CreateNewChunk(bufferKey) : LoadChunk(chunkMetadata);
+        _currentChunks[slot] = current;
+        return current;
+    }
+
+    public IReadOnlyDictionary<string, int> CountChunksByKey()
+    {
+        lock (_lock)
+        {
+            EnsureState();
+            return _metadataCollection.Find(x => x.BufferKey != null && x.DeletedAt == null)
+                .GroupBy(x => x.BufferKey!)
+                .ToDictionary(g => g.Key, g => g.Count());
+        }
+    }
+
+    private IEnumerable<ChunkMetadata> FindByKey(string? bufferKey)
+    {
+        // Chunks written before AB#11771 have no BufferKey field at all; LiteDB reads the missing field as null.
+        return bufferKey == null
+            ? _metadataCollection.Find(x => x.BufferKey == null)
+            : _metadataCollection.Find(x => x.BufferKey == bufferKey);
+    }
+
+    private Tuple<ChunkedDataBuffer<T>, ChunkMetadata> LoadChunk(ChunkMetadata chunkMetadata)
     {
         var logger = _loggerFactory.CreateLogger<ChunkedDataBuffer<T>>();
-        var chunkedBuffer = new ChunkedDataBuffer<T>(logger, chunkMetadata, _dbFactory, BufferReceivedData);
-        _currentChunk = new Tuple<ChunkedDataBuffer<T>, ChunkMetadata>(chunkedBuffer, chunkMetadata);
+        var chunkedBuffer = new ChunkedDataBuffer<T>(logger, chunkMetadata, _dbFactory,
+            () => UpdateMetadata(chunkMetadata));
+        return new Tuple<ChunkedDataBuffer<T>, ChunkMetadata>(chunkedBuffer, chunkMetadata);
     }
 
-    private void CreateNewChunk()
+    private Tuple<ChunkedDataBuffer<T>, ChunkMetadata> CreateNewChunk(string? bufferKey)
     {
         var id = Guid.NewGuid();
         var fileName = Path.ChangeExtension(id.ToString(), Constants.DatabaseExtension);
@@ -203,17 +325,31 @@ internal class EdgeDataBuffer<T> : IEdgeDataBuffer<T>, IDisposable
         {
             Id = id,
             FileName = Path.Combine(_config.StoragePath, fileName),
-            CreatedAt = DateTimeOffset.UtcNow
+            CreatedAt = DateTimeOffset.UtcNow,
+            BufferKey = bufferKey
         };
 
-        _logger.LogDebug("Creating new Chunk: '{ChunkId}'", chunkMetadata.Id);
+        _logger.LogDebug("Creating new Chunk: '{ChunkId}' for buffer '{BufferKey}'", chunkMetadata.Id, bufferKey);
 
         var logger = _loggerFactory.CreateLogger<ChunkedDataBuffer<T>>();
 
-        var chunkedBuffer = new ChunkedDataBuffer<T>(logger, chunkMetadata, _dbFactory, BufferReceivedData);
-        _currentChunk = new Tuple<ChunkedDataBuffer<T>, ChunkMetadata>(chunkedBuffer, chunkMetadata);
+        var chunkedBuffer = new ChunkedDataBuffer<T>(logger, chunkMetadata, _dbFactory,
+            () => UpdateMetadata(chunkMetadata));
         _metadataCollection.Insert(chunkMetadata);
+        return new Tuple<ChunkedDataBuffer<T>, ChunkMetadata>(chunkedBuffer, chunkMetadata);
     }
+
+    private void UpdateMetadata(ChunkMetadata metadata)
+    {
+        // Called by ChunkedDataBuffer after every insert, synchronously (see its comment). The lock is re-entrant,
+        // so AddDataPoint (which already holds it) and a direct write on a chunk both serialize with Close.
+        lock (_lock)
+        {
+            _metadataDatabase.WithTransaction(_logger, () => _metadataCollection.Update(metadata));
+        }
+    }
+
+    private static string SlotOf(string? bufferKey) => bufferKey ?? LegacyKeySlot;
 
     private void EnsureState()
     {
@@ -226,10 +362,5 @@ internal class EdgeDataBuffer<T> : IEdgeDataBuffer<T>, IDisposable
         {
             throw EdgeDataBufferException.Disposed();
         }
-    }
-
-    private void BufferReceivedData()
-    {
-        _metadataDatabase.WithTransaction(_logger, () => _metadataCollection.Update(_currentChunk!.Item2));
     }
 }

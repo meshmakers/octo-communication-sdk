@@ -19,6 +19,12 @@ internal record BufferRetrievalNodeConfiguration : NodeConfiguration
     /// </summary>
     [PropertyGroup("Options", 0)]
     public bool KeepDataAfterSending { get; set; }
+
+    /// <summary>
+    ///     The buffer key of the pipeline whose buffer is flushed (AB#11771); set by the <c>BufferData</c> node.
+    ///     Only chunks of this key are sent. <c>null</c> addresses the key-less chunks written before AB#11771.
+    /// </summary>
+    public string? BufferKey { get; set; }
 }
 
 [NodeConfiguration(typeof(BufferRetrievalNodeConfiguration))]
@@ -28,13 +34,14 @@ internal class BufferRetrievalNode(NodeDelegate next, IEdgeDataBuffer<Dictionary
 {
     public async Task ProcessObjectAsync(IDataContext dataContext, INodeContext nodeContext)
     {
-        buffer.TryCloseCurrentChunk(true);
-
         var c = nodeContext.GetNodeConfiguration<BufferRetrievalNodeConfiguration>();
+
+        // only this pipeline's buffer: its open chunk is closed and its closed chunks are sent (AB#11771)
+        buffer.TryCloseCurrentChunk(c.BufferKey, true);
         ExceptionDispatchInfo? firstFailureOnPurpose = null;
 
         // Loop through each closed chunk
-        foreach (var closedChunk in buffer.GetClosedChunks().ToList())
+        foreach (var closedChunk in buffer.GetClosedChunks(c.BufferKey).ToList())
         {
             try
             {

@@ -1,4 +1,3 @@
-using MassTransit;
 using Meshmakers.Octo.Communication.Contracts.DataTransferObjects;
 
 namespace Meshmakers.Octo.Sdk.Common.EtlDataPipeline.Debugger;

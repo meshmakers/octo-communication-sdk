@@ -641,6 +641,97 @@ public class PipelineRegistryServiceTests
         A.CallTo(() => triggerNode.StopAsync(A<ITriggerContext>._)).MustHaveHappenedOnceExactly();
     }
 
+    // AB#11771: BufferData decides whether key-less legacy chunks have exactly one owner from a registry snapshot.
+    // That snapshot must not be taken while the registry is only partly filled.
+
+    [Fact]
+    public async Task TryGetSettledPipelineRegistrations_RightAfterARegistration_IsNotSettledUntilTheSettlePeriodPassed()
+    {
+        var time = new ManualTimeProvider(new DateTimeOffset(2026, 12, 26, 8, 0, 0, TimeSpan.Zero));
+        A.CallTo(() => _serviceProvider.GetService(typeof(TimeProvider))).Returns(time);
+        var tenantId = _faker.Random.Guid().ToString();
+        var pipelineConfig = CreateTestPipelineConfiguration();
+        A.CallTo(() => _configurationSerializer.DeserializeAsync(A<string>._)).Returns(CreateTestNodeDefinitionRoot());
+        SetupTriggerNodeMocks();
+
+        await _service.RegisterPipelinesAsync(tenantId, [pipelineConfig], []);
+
+        Assert.False(_service.TryGetSettledPipelineRegistrations(TimeSpan.FromMinutes(2), out var none,
+            out var reason));
+        Assert.Null(none);
+        Assert.Contains("changed", reason);
+
+        time.Now += TimeSpan.FromMinutes(2);
+
+        Assert.True(_service.TryGetSettledPipelineRegistrations(TimeSpan.FromMinutes(2), out var registrations,
+            out _));
+        Assert.Equal(pipelineConfig.PipelineRtEntityId, Assert.Single(registrations).PipelineRtEntityId);
+    }
+
+    [Fact]
+    public async Task TryGetSettledPipelineRegistrations_WhileABatchRegistersPipelineByPipeline_IsNotSettled()
+    {
+        var tenantId = _faker.Random.Guid().ToString();
+        var first = CreateTestPipelineConfiguration("first");
+        var second = CreateTestPipelineConfiguration("second");
+        var secondDeserializing = new TaskCompletionSource();
+        var releaseSecond = new TaskCompletionSource<NodeDefinitionRoot>();
+        A.CallTo(() => _configurationSerializer.DeserializeAsync(first.NodeConfiguration))
+            .Returns(CreateTestNodeDefinitionRoot());
+        A.CallTo(() => _configurationSerializer.DeserializeAsync(second.NodeConfiguration))
+            .ReturnsLazily(_ =>
+            {
+                secondDeserializing.TrySetResult();
+                return releaseSecond.Task;
+            });
+        SetupTriggerNodeMocks();
+
+        var batch = _service.RegisterPipelinesAsync(tenantId, [first, second], []);
+        await secondDeserializing.Task.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
+
+        // only the first pipeline is registered so far: a snapshot now would show one pipeline where there are two
+        Assert.True(_service.IsRegistered(tenantId, first.PipelineRtEntityId));
+        Assert.False(_service.TryGetSettledPipelineRegistrations(TimeSpan.Zero, out _, out var reason));
+        Assert.Contains("running", reason);
+
+        releaseSecond.SetResult(CreateTestNodeDefinitionRoot());
+        Assert.True(await batch);
+
+        Assert.True(_service.TryGetSettledPipelineRegistrations(TimeSpan.Zero, out var registrations, out _));
+        Assert.Equal(2, registrations.Count);
+    }
+
+    [Fact]
+    public async Task TryGetSettledPipelineRegistrations_AfterAFailedRegistration_IsNotSettledUntilItIsNoLongerConfigured()
+    {
+        var tenantId = _faker.Random.Guid().ToString();
+        var valid = CreateTestPipelineConfiguration("valid");
+        var invalid = CreateTestPipelineConfiguration("invalid");
+        A.CallTo(() => _configurationSerializer.DeserializeAsync(valid.NodeConfiguration))
+            .Returns(CreateTestNodeDefinitionRoot());
+        A.CallTo(() => _configurationSerializer.DeserializeAsync(invalid.NodeConfiguration))
+            .Throws<PipelineSerializationException>();
+        SetupTriggerNodeMocks();
+
+        Assert.False(await _service.RegisterPipelinesAsync(tenantId, [valid, invalid], []));
+
+        // the failed pipeline exists in the configuration but not in the registry
+        Assert.False(_service.TryGetSettledPipelineRegistrations(TimeSpan.Zero, out _, out var reason));
+        Assert.Contains("failed", reason);
+
+        Assert.True(await _service.UpdatePipelinesAsync(tenantId, [valid], []));
+
+        Assert.True(_service.TryGetSettledPipelineRegistrations(TimeSpan.Zero, out var registrations, out _));
+        Assert.Equal(valid.PipelineRtEntityId, Assert.Single(registrations).PipelineRtEntityId);
+    }
+
+    private sealed class ManualTimeProvider(DateTimeOffset now) : TimeProvider
+    {
+        public DateTimeOffset Now { get; set; } = now;
+
+        public override DateTimeOffset GetUtcNow() => Now;
+    }
+
     private ITriggerPipelineNode SetupTriggerNodeMocks()
     {
         var triggerNode = A.Fake<ITriggerPipelineNode>();

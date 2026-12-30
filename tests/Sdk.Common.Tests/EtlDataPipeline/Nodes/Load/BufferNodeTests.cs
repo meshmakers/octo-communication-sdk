@@ -2,6 +2,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using FakeItEasy;
 using LiteDB;
+using Meshmakers.Octo.ConstructionKit.Contracts;
 using Meshmakers.Octo.Sdk.Common.EtlDataPipeline;
 using Meshmakers.Octo.Sdk.Common.EtlDataPipeline.Nodes;
 using Meshmakers.Octo.Sdk.Common.EtlDataPipeline.Nodes.Buffering;
@@ -13,12 +14,37 @@ namespace Sdk.Common.Tests.EtlDataPipeline.Nodes.Load;
 
 public class BufferNodeTests(NodeFixture fixture) : IClassFixture<NodeFixture>
 {
+    private static readonly RtEntityId PipelineId = new("System.Communication/Pipeline", OctoObjectId.GenerateNewId());
+    private static readonly string ExpectedBufferKey = $"edgetenant/{PipelineId}";
+
+    [Fact]
+    public async Task ProcessObjectAsync_OnEveryRun_SchedulesTheFlushUnderThePipelineBufferKey()
+    {
+        // AB#11771: every run (re)schedules its own key, so a scheduler entry replaced elsewhere never silences
+        // this pipeline, and no run touches another pipeline's entry.
+        var buffer = A.Fake<IEdgeDataBuffer<Dictionary<string, BsonValue>>>();
+        var etlContext = CreateEtlContext();
+        var scheduler = A.Fake<IBufferScheduler>();
+        fixture.Services.AddSingleton(scheduler);
+
+        var config = new BufferNodeConfiguration { Path = "$", BufferTime = "00:01:00" };
+        var testee = new BufferNode(A.Fake<NodeDelegate>(), buffer, etlContext, A.Fake<IEtlDataOrchestrator>());
+
+        var (dataContext1, nodeContext1) = PrepareTest(config, new JsonObject { ["v"] = 1 });
+        await testee.ProcessObjectAsync(dataContext1, nodeContext1);
+        var (dataContext2, nodeContext2) = PrepareTest(config, new JsonObject { ["v"] = 2 });
+        await testee.ProcessObjectAsync(dataContext2, nodeContext2);
+
+        A.CallTo(() => scheduler.ScheduleOrReplace(ExpectedBufferKey, A<Func<Task>>._, TimeSpan.FromMinutes(1)))
+            .MustHaveHappenedTwiceExactly();
+        A.CallTo(() => buffer.AddDataPoint(ExpectedBufferKey, A<DataPoint<Dictionary<string, BsonValue>>>._))
+            .MustHaveHappenedTwiceExactly();
+    }
+
     [Fact]
     public async Task ProcessObjectAsync_StoresDataInBuffer_CallsNext()
     {
-        var chunk = A.Fake<IChunkedDataBuffer<Dictionary<string, BsonValue>>>();
         var buffer = A.Fake<IEdgeDataBuffer<Dictionary<string, BsonValue>>>();
-        A.CallTo(() => buffer.GetOrCreateOpenChunk()).Returns(chunk);
 
         var etlContext = CreateEtlContext();
         var orchestrator = A.Fake<IEtlDataOrchestrator>();
@@ -43,8 +69,7 @@ public class BufferNodeTests(NodeFixture fixture) : IClassFixture<NodeFixture>
 
         await testee.ProcessObjectAsync(dataContext, nodeContext);
 
-        A.CallTo(() => buffer.GetOrCreateOpenChunk()).MustHaveHappenedOnceExactly();
-        A.CallTo(() => chunk.AddDataPoint(A<DataPoint<Dictionary<string, BsonValue>>>._))
+        A.CallTo(() => buffer.AddDataPoint(ExpectedBufferKey, A<DataPoint<Dictionary<string, BsonValue>>>._))
             .MustHaveHappenedOnceExactly();
         A.CallTo(() => fn.Invoke(dataContext, nodeContext)).MustHaveHappenedOnceExactly();
     }
@@ -52,9 +77,7 @@ public class BufferNodeTests(NodeFixture fixture) : IClassFixture<NodeFixture>
     [Fact]
     public async Task ProcessObjectAsync_ClearsCurrentAfterBuffering()
     {
-        var chunk = A.Fake<IChunkedDataBuffer<Dictionary<string, BsonValue>>>();
         var buffer = A.Fake<IEdgeDataBuffer<Dictionary<string, BsonValue>>>();
-        A.CallTo(() => buffer.GetOrCreateOpenChunk()).Returns(chunk);
 
         var etlContext = CreateEtlContext();
         var orchestrator = A.Fake<IEtlDataOrchestrator>();
@@ -83,9 +106,7 @@ public class BufferNodeTests(NodeFixture fixture) : IClassFixture<NodeFixture>
     [Fact]
     public async Task ProcessObjectAsync_SchedulesBufferFlush_WhenFirstRun()
     {
-        var chunk = A.Fake<IChunkedDataBuffer<Dictionary<string, BsonValue>>>();
         var buffer = A.Fake<IEdgeDataBuffer<Dictionary<string, BsonValue>>>();
-        A.CallTo(() => buffer.GetOrCreateOpenChunk()).Returns(chunk);
 
         var etlContext = CreateEtlContext();
         var orchestrator = A.Fake<IEtlDataOrchestrator>();
@@ -106,16 +127,14 @@ public class BufferNodeTests(NodeFixture fixture) : IClassFixture<NodeFixture>
 
         await testee.ProcessObjectAsync(dataContext, nodeContext);
 
-        A.CallTo(() => scheduler.ScheduleOrReplace(A<Func<Task>>._, TimeSpan.FromMinutes(10)))
+        A.CallTo(() => scheduler.ScheduleOrReplace(ExpectedBufferKey, A<Func<Task>>._, TimeSpan.FromMinutes(10)))
             .MustHaveHappenedOnceExactly();
     }
 
     [Fact]
     public async Task ProcessObjectAsync_WithInvalidBufferTime_DefaultsTo10Seconds()
     {
-        var chunk = A.Fake<IChunkedDataBuffer<Dictionary<string, BsonValue>>>();
         var buffer = A.Fake<IEdgeDataBuffer<Dictionary<string, BsonValue>>>();
-        A.CallTo(() => buffer.GetOrCreateOpenChunk()).Returns(chunk);
 
         var etlContext = CreateEtlContext();
         var orchestrator = A.Fake<IEtlDataOrchestrator>();
@@ -136,7 +155,7 @@ public class BufferNodeTests(NodeFixture fixture) : IClassFixture<NodeFixture>
 
         await testee.ProcessObjectAsync(dataContext, nodeContext);
 
-        A.CallTo(() => scheduler.ScheduleOrReplace(A<Func<Task>>._, TimeSpan.FromSeconds(10)))
+        A.CallTo(() => scheduler.ScheduleOrReplace(ExpectedBufferKey, A<Func<Task>>._, TimeSpan.FromSeconds(10)))
             .MustHaveHappenedOnceExactly();
     }
 
@@ -156,6 +175,8 @@ public class BufferNodeTests(NodeFixture fixture) : IClassFixture<NodeFixture>
     {
         var etlContext = A.Fake<IEtlContext>();
         A.CallTo(() => etlContext.Properties).Returns(new Dictionary<string, object?>());
+        A.CallTo(() => etlContext.TenantId).Returns("edgetenant");
+        A.CallTo(() => etlContext.PipelineRtEntityId).Returns(PipelineId);
         return etlContext;
     }
 }

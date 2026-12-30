@@ -5,6 +5,53 @@ collect under `Unreleased` until the next communication release train.
 
 ## [Unreleased]
 
+### Fixed
+
+- AB#11848: adapters with many pipelines register at the adapter hub again. The wait for the controller's answer to the
+  register call is now the adapter option `Adapter:HubRegistrationTimeout` (`OCTO_ADAPTER__HUBREGISTRATIONTIMEOUT`)
+  with a default of 5 minutes instead of a fixed 90 seconds, which adapters with about 17 pipelines exceeded on every
+  attempt. After a timeout the next attempt waits for the answer of the call that is still running on the controller
+  instead of sending a new call that would queue behind it.
+
+- AB#11849: an adapter run through the background service watch no longer hangs in about one of 25 normal shutdowns
+  of `WebAdapterBuilder` (`RunAsync`): the watch waited for its own continuation on the thread that was completing it.
+  A background service that faults or cancels itself before the host has started now also fails the run naming the
+  service and the reason, instead of ending with the host's raw exception.
+
+- AB#9580: the `Math@1` node (operation `Round`, both rounding modes) gives the same results on .NET 11 as before. .NET 11
+  rounds the exact binary value in `Math.Round(double, int)` (2.675 became 2.67) and converts the exact binary value in
+  `(decimal)double` (1.005 stayed 1.00499999... for `HalfUp`); the node now scales, rounds to even and scales back as
+  .NET 10 did, and converts with 15 significant digits for `HalfUp` (both through `LegacyNumeric` of mm-common). NaN, Infinity and values of 1e16 or more stay unchanged
+  for `ToEven`; `HalfUp` still skips them with a warning; more than 15 places for `ToEven` still fails.
+
+- AB#9580: on .NET 11 a background service failure now ends the host with a non-zero exit code, also for a hosted service
+  the adapter's background service watch cannot see: the .NET 11 host stops itself on the exception and rethrows it from
+  `StopAsync`, where .NET 10 swallowed it. This is the behaviour the watch exists for and what Kubernetes needs to restart the pod.
+
+- Two `BufferData@1` pipelines on one adapter no longer mix or lose their data (AB#11771). Before, the adapter had one
+  flush queue and one shared open buffer chunk: only the pipeline registered last was flushed (a re-registration,
+  configuration update or debug toggle moved the flush to the other one), and its flush sent the other pipeline's
+  buffered items through its own transformations and then deleted them. Now every chunk carries a buffer key (tenant
+  and pipeline id), every key has its own open chunk and its own flush schedule, all due flushes run on every tick, and
+  scheduling a key again replaces only that key and keeps its last flush time. Buffer files written before the fix
+  (chunks without a key) stay readable: they are flushed by the adapter's only `BufferData` pipeline; with several
+  `BufferData` pipelines they stay on disk untouched and each flush logs a warning until only one runs. The adapter
+  hands them over only when its pipeline registrations are settled (no registration running, none failed, unchanged
+  for two minutes) and the buffer holds no chunk of another pipeline, so a flush during a part-filled registration
+  cannot take them. Chunks of a pipeline that no longer runs (deleted, re-created with another id, deployed without
+  its `BufferData` node) are not sent after a restart; every flush logs a warning naming them. One `BufferData` node
+  per pipeline is supported (two nodes in one pipeline share that pipeline's buffer).
+
+### Changed
+
+- AB#11755: the SDK no longer brings MassTransit along. `MessageEndpointMonitor`, `MessageEndpointHealthCheck`,
+  `PipelineDebuggerException` and `DebugPipelineLogger` use the package `Meshmakers.Octo.Common.DistributionEventHub`, which
+  now runs on Wolverine (events) and RabbitMQ.Client (commands); the wire format and the queue names are unchanged, so adapters
+  on the old and on the new package exchange commands and routed events on one broker. The adapter's endpoint monitor reads
+  the hub's health check `masstransit-bus` (name kept) and still reports a failed start, also after the adapter has stopped the hub; a start that waits for an
+  unreachable broker is judged after the hub's start retries (about 100 s), not after the earlier 30 s grace. A consumer that
+  relied on the transitive MassTransit packages has to reference them itself.
+
 ### Added
 
 - Runs of a pipeline, or of a named group of pipelines of a tenant, can be kept from overlapping (AB#11359): the optional
@@ -13,6 +60,13 @@ collect under `Unreleased` until the next communication release train.
   start with a code (`PIPELINE_RUN_ACTIVE`, `PIPELINE_RUN_WAIT_TIMEOUT`, `PIPELINE_RUN_NESTED`,
   `PIPELINE_RUN_WAIT_CANCELLED`); an event that waits during a new deployment goes back to its queue. An adapter with its
   own `ITriggerContext` starts its runs through `IPipelineRunStarter`. Details: `docs/run-concurrency.md`.
+
+- A frozen non-web adapter is restarted (AB#11759): `AdapterLivenessHeartbeatService` rewrites the heartbeat file
+  `/tmp/adapter-alive` every 10 s from a thread-pool timer, independent of the communication controller (offline start
+  keeps working), and deletes it on stop; it is the first hosted service of `AdapterBuilder`. Options
+  `Adapter:LivenessHeartbeatEnabled` (default true), `Adapter:LivenessHeartbeatFilePath`,
+  `Adapter:LivenessHeartbeatInterval`. Charts probe the file's age (exec `livenessProbe`). Details:
+  `docs/adapter-liveness.md`.
 
 - An adapter that does not receive messages from the broker no longer looks healthy (AB#11052): the new health check
   `AdapterMessageEndpoints` (tag `ready`) reports Degraded with the endpoints that are down, and the log has one Error
@@ -171,6 +225,15 @@ collect under `Unreleased` until the next communication release train.
   kept verbatim by NLog when no arguments were given, and now no longer depend on that.
 
 ### Fixed
+
+- The chart `octo-plug-simulation` never starts the adapter with a trust store that lacks the private root CA
+  (AB#11762): the
+  `update-ca-certs` init container runs with `set -eu`, needs no network (no `apk add`; alpine's stock bundle plus
+  `secrets.rootCa`, image pulled `IfNotPresent`) and fails unless the merged bundle holds exactly stock + mounted
+  certificates. Before, an edge box that booted without DNS started the adapter with the stock bundle (TLS
+  PartialChain) until the pod was deleted; now a failure keeps the adapter container from starting and Kubernetes
+  retries the init container with back-off. Same pattern as the octo-mesh-adapter chart. Test:
+  `bash tests/chart/test-ca-init.sh` (helm; docker and openssl for the `--network none` run).
 
 - CI now runs every test project under `tests/` instead of only `Sdk.Common.Tests` (AB#11606), so the parity,
   integration and any later test project can no longer be skipped silently.

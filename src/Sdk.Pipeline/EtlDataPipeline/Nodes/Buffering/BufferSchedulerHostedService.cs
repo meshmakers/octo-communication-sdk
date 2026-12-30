@@ -1,11 +1,25 @@
-﻿using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 
 namespace Meshmakers.Octo.Sdk.Common.EtlDataPipeline.Nodes.Buffering;
 
+/// <summary>
+///     Runs the buffer flushes of the <c>BufferData</c> nodes of an adapter.
+/// </summary>
+/// <remarks>
+///     One flush schedule per buffer key (AB#11771): every <c>BufferData</c> pipeline gets its own entry, and all
+///     due entries run on every tick. Scheduling a key again replaces only that key's action and interval and keeps
+///     its last execution time, so re-registrations, configuration updates and debug toggles of one pipeline never
+///     remove another pipeline's flush.
+/// </remarks>
 internal interface IBufferScheduler
 {
-    void ScheduleOrReplace(Func<Task> action, TimeSpan delay);
+    /// <summary>
+    ///     Adds the flush of <paramref name="bufferKey" />, or replaces its action and interval when the key is
+    ///     scheduled already (the time of its last execution is kept).
+    /// </summary>
+    void ScheduleOrReplace(string bufferKey, Func<Task> action, TimeSpan delay);
+
     Task StopAsync();
     Task StartAsync(CancellationToken cancellationToken);
 }
@@ -13,19 +27,41 @@ internal interface IBufferScheduler
 internal class BufferScheduler(ILogger<BufferScheduler> logger, TimeProvider? timeProvider = null) : IBufferScheduler
 {
     private readonly TimeProvider _timeProvider = timeProvider ?? TimeProvider.System;
-    private readonly Queue<ExecutionItem> _tasks = [];
-    private bool _shouldStop;
+    private readonly Dictionary<string, ExecutionItem> _tasks = new(StringComparer.Ordinal);
+    private readonly object _lock = new();
+    private volatile bool _shouldStop;
 
-    public void ScheduleOrReplace(Func<Task> action, TimeSpan delay)
+    public void ScheduleOrReplace(string bufferKey, Func<Task> action, TimeSpan delay)
     {
-        logger.LogInformation("Scheduling new task. Delay: {Delay}. Currently {TaskCount} tasks in queue.", delay,
-            _tasks.Count);
-        _tasks.Enqueue(new ExecutionItem(action, delay));
+        ArgumentException.ThrowIfNullOrEmpty(bufferKey);
+        ArgumentNullException.ThrowIfNull(action);
+
+        lock (_lock)
+        {
+            if (_tasks.TryGetValue(bufferKey, out var existing))
+            {
+                if (existing.Delay != delay)
+                {
+                    logger.LogInformation(
+                        "Rescheduling buffer flush of '{BufferKey}'. Delay: {OldDelay} -> {Delay}.", bufferKey,
+                        existing.Delay, delay);
+                }
+
+                existing.Action = action;
+                existing.Delay = delay;
+                return;
+            }
+
+            _tasks[bufferKey] = new ExecutionItem(action, delay);
+            logger.LogInformation(
+                "Scheduling buffer flush of '{BufferKey}'. Delay: {Delay}. {TaskCount} buffer flushes scheduled.",
+                bufferKey, delay, _tasks.Count);
+        }
     }
 
     public Task StartAsync(CancellationToken cancellationToken)
     {
-        var t = new Thread(Start);
+        var t = new Thread(Start) { Name = "BufferScheduler" };
         t.Start(cancellationToken);
 
         return Task.CompletedTask;
@@ -53,48 +89,62 @@ internal class BufferScheduler(ILogger<BufferScheduler> logger, TimeProvider? ti
         }
     }
 
+    /// <summary>
+    ///     Runs every scheduled flush whose interval has elapsed, one after the other, in key order.
+    /// </summary>
     internal void RunDueTask()
     {
-        // we only want to run the oldest task and remove it if it's not the last one.
-        if (_tasks.TryPeek(out var task) && _timeProvider.GetUtcNow() - task!.LastExecution >= task.Delay)
+        List<(string BufferKey, Func<Task> Action)> due;
+        lock (_lock)
         {
-            HandleRetrieveFromBuffer(task);
+            var now = _timeProvider.GetUtcNow();
+            due = _tasks.Where(x => now - x.Value.LastExecution >= x.Value.Delay)
+                .OrderBy(x => x.Key, StringComparer.Ordinal)
+                .Select(x => (x.Key, x.Value.Action))
+                .ToList();
+        }
+
+        foreach (var (bufferKey, action) in due)
+        {
+            HandleRetrieveFromBuffer(bufferKey, action);
         }
     }
 
-    private void HandleRetrieveFromBuffer(ExecutionItem task)
+    private void HandleRetrieveFromBuffer(string bufferKey, Func<Task> action)
     {
         try
         {
-            logger.LogInformation("Running buffer retrieval task.");
-            task.Action().ConfigureAwait(false).GetAwaiter().GetResult();
-            CompleteRun(task);
+            logger.LogInformation("Running buffer retrieval task of '{BufferKey}'.", bufferKey);
+            action().ConfigureAwait(false).GetAwaiter().GetResult();
+            CompleteRun(bufferKey);
         }
         catch (PipelineFailedOnPurposeException)
         {
-            CompleteRun(task);
+            CompleteRun(bufferKey);
         }
         catch (Exception ex)
         {
-            logger.LogError(ex, "Failed to run task.");
+            // The run is retried on the next tick; the flushes of other keys are not affected.
+            logger.LogError(ex, "Failed to run the buffer retrieval task of '{BufferKey}'.", bufferKey);
         }
     }
 
-    private void CompleteRun(ExecutionItem task)
+    private void CompleteRun(string bufferKey)
     {
-        task.LastExecution = _timeProvider.GetUtcNow();
-
-        if (_tasks.Count > 1)
+        lock (_lock)
         {
-            logger.LogInformation("Ran task the last time. Removing it.");
-            _ = _tasks.Dequeue();
+            if (_tasks.TryGetValue(bufferKey, out var item))
+            {
+                item.LastExecution = _timeProvider.GetUtcNow();
+            }
         }
     }
 
-    private class ExecutionItem(Func<Task> action, TimeSpan delay)
+    // Every access happens under _lock.
+    private sealed class ExecutionItem(Func<Task> action, TimeSpan delay)
     {
-        public Func<Task> Action { get; } = action;
-        public TimeSpan Delay { get; } = delay;
+        public Func<Task> Action { get; set; } = action;
+        public TimeSpan Delay { get; set; } = delay;
         public DateTimeOffset LastExecution { get; set; } = DateTimeOffset.MinValue;
     }
 }
@@ -111,20 +161,5 @@ internal class BufferSchedulerHostedService(IBufferScheduler scheduler) : IHoste
     public Task StopAsync(CancellationToken cancellationToken)
     {
         return scheduler.StopAsync();
-    }
-}
-
-internal static class QueueExtensions
-{
-    public static bool TryPeek<T>(this Queue<T> queue, out T? result)
-    {
-        if (queue.Count == 0)
-        {
-            result = default;
-            return false;
-        }
-
-        result = queue.Peek();
-        return true;
     }
 }

@@ -34,30 +34,60 @@ spec:
       initContainers:
         - name: update-ca-certs
           image: alpine:latest
+          # AB#11762: a cached image starts without a registry round trip when an edge box boots without DNS.
+          imagePullPolicy: IfNotPresent
           command:
             - sh
             - -c
             - |
-              apk add --no-cache ca-certificates
-              mkdir -p /usr/local/share/ca-certificates/
-              cd /usr/local/share/ca-certificates/
-              awk '
-              BEGIN { cert_count = 0 }
-              /-----BEGIN CERTIFICATE-----/ {
-                cert_count++
-                filename = sprintf("meshmakers-%02d.crt", cert_count)
-              }
-              /-----BEGIN CERTIFICATE-----/,/-----END CERTIFICATE-----/ {
-                if (filename) print > filename
-              }
-              /-----END CERTIFICATE-----/ {
-                close(filename)
-                filename = ""
-              }
-              ' /mounted-certs/root-ca.pem
-              update-ca-certificates
-              cp /etc/ssl/certs/ca-certificates.crt /shared-certs/ca-certificates.crt
-              cp -r /etc/ssl/certs/ /shared-certs/
+              # AB#11762 - the octo-mesh-adapter pattern (AB#5303, AB#4498): `set -eu`, and no network. The previous
+              # version ran `apk add ca-certificates` first; when DNS was not up yet (edge box right after a reboot,
+              # 2026-12-25) apk failed, the script carried on, the root CA was never merged, and it still exited 0:
+              # the adapter started with the stock bundle and failed TLS with PartialChain until the pod was deleted.
+              # Now every failure exits non-zero, Kubernetes keeps the adapter container from starting and retries
+              # this container with back-off. Keep in step with octo-mesh-adapter; tests/chart/test-ca-init.sh.
+              set -eu
+
+              echo "=== CA certificate setup ==="
+
+              if [ ! -s /mounted-certs/root-ca.pem ]; then
+                echo "ERROR: /mounted-certs/root-ca.pem is missing or empty." >&2
+                exit 1
+              fi
+
+              # `|| true`: grep exits 1 on zero matches, and under `set -e` that would kill the container with an
+              # EMPTY log - a crash loop nobody can diagnose. Keep it.
+              added=$(grep -c "BEGIN CERTIFICATE" /mounted-certs/root-ca.pem || true)
+              if [ "$added" -lt 1 ]; then
+                echo "ERROR: /mounted-certs/root-ca.pem contains no PEM certificate." >&2
+                exit 1
+              fi
+              echo "Certificates to add: $added"
+
+              # alpine ships ca-certificates-bundle, so the stock bundle is present without apk and without a
+              # network round trip. Appending is all update-ca-certificates would do.
+              base=/etc/ssl/certs/ca-certificates.crt
+              if [ ! -s "$base" ]; then
+                echo "ERROR: no stock CA bundle at $base in this image." >&2
+                exit 1
+              fi
+
+              before=$(grep -c "BEGIN CERTIFICATE" "$base")
+
+              cp -r /etc/ssl/certs/. /shared-certs/
+              cat "$base" /mounted-certs/root-ca.pem > /shared-certs/ca-certificates.crt
+
+              after=$(grep -c "BEGIN CERTIFICATE" /shared-certs/ca-certificates.crt)
+              echo "Bundle: $before -> $after certificates"
+
+              # The assertion the old script lacked: "nothing was merged" must not report success.
+              expected=$((before + added))
+              if [ "$after" -ne "$expected" ]; then
+                echo "ERROR: expected $expected certificates in the merged bundle, found $after." >&2
+                exit 1
+              fi
+
+              echo "CA certificates merged into the shared trust store"
           volumeMounts:
             - name: custom-ca-certs
               mountPath: /mounted-certs

@@ -257,6 +257,27 @@ public class AdapterOptions
     public int MetricsSamplingIntervalSeconds { get; set; } = 10;
 
     /// <summary>
+    ///     Enables <see cref="AdapterLivenessHeartbeatService" /> on a non-web adapter (AB#11759): the heartbeat file
+    ///     <see cref="LivenessHeartbeatFilePath" /> is rewritten every <see cref="LivenessHeartbeatInterval" />,
+    ///     independent of the communication controller, so an exec liveness probe can restart a frozen process.
+    ///     Defaults to true. Environment variable <c>OCTO_ADAPTER__LIVENESSHEARTBEATENABLED</c>.
+    /// </summary>
+    public bool LivenessHeartbeatEnabled { get; set; } = true;
+
+    /// <summary>
+    ///     Path of the liveness heartbeat file. Defaults to <c>/tmp/adapter-alive</c>
+    ///     (<see cref="AdapterLivenessHeartbeatService.DefaultHeartbeatFilePath" />); a chart that changes it must
+    ///     probe the same path.
+    /// </summary>
+    public string? LivenessHeartbeatFilePath { get; set; } = AdapterLivenessHeartbeatService.DefaultHeartbeatFilePath;
+
+    /// <summary>
+    ///     How often the liveness heartbeat file is rewritten. Defaults to 10 seconds; keep it well below the probe's
+    ///     maximum file age (charts default to 120 seconds).
+    /// </summary>
+    public TimeSpan LivenessHeartbeatInterval { get; set; } = TimeSpan.FromSeconds(10);
+
+    /// <summary>
     ///     Makes <c>/healthz/ready</c> report the adapter hub registration (AB#5409). An adapter the
     ///     communication controller cannot reach is not ready: configuration updates, data flow
     ///     deploys and HTTP-activator calls all go nowhere. Defaults to true; set to false only where
@@ -287,6 +308,27 @@ public class AdapterOptions
     ///     on its own — so a short controller rollout never costs a restart. Defaults to 15 minutes.
     /// </summary>
     public TimeSpan HubRegistrationRecoveryTimeout { get; set; } = TimeSpan.FromMinutes(15);
+
+    /// <summary>
+    ///     Default of <see cref="HubRegistrationTimeout" />: 5 minutes.
+    /// </summary>
+    public static readonly TimeSpan DefaultHubRegistrationTimeout = TimeSpan.FromMinutes(5);
+
+    /// <summary>
+    ///     How long one registration attempt at the adapter hub waits for the communication controller's answer.
+    ///     The controller builds the adapter's configuration pipeline by pipeline while it handles the
+    ///     register call, so the answer of an adapter with many pipelines takes longer; with the earlier fixed bound of
+    ///     90 seconds, adapters with about 17 pipelines timed out on every attempt on a loaded controller. Defaults to
+    ///     5 minutes (<see cref="DefaultHubRegistrationTimeout" />); zero or a negative value falls back to the default.
+    ///     Environment variable <c>OCTO_ADAPTER__HUBREGISTRATIONTIMEOUT</c> (a <see cref="TimeSpan" />, e.g.
+    ///     <c>00:10:00</c>).
+    /// </summary>
+    /// <remarks>
+    ///     A timed-out attempt does not send a new register call: the controller keeps handling the first one, and a
+    ///     second call on the same connection would only queue behind it. The next attempt waits for the answer of the
+    ///     call that is still running, up to this timeout again (see <c>docs/adapter-hub-registration.md</c>).
+    /// </remarks>
+    public TimeSpan HubRegistrationTimeout { get; set; } = DefaultHubRegistrationTimeout;
 
     /// <summary>
     ///     Lets a dedicated adapter start without the communication controller: it stores the last configuration it

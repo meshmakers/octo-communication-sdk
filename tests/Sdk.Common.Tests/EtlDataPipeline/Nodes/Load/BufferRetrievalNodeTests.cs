@@ -153,7 +153,7 @@ public class BufferRetrievalNodeTests : IDisposable
         {
             ["marker"] = chunkMarker
         }));
-        dataBuffer.TryCloseCurrentChunk(true);
+        dataBuffer.TryCloseCurrentChunk(dispose: true);
     }
 
     // Regression guard for a close/retrieve race: AddDataPoint used to persist chunk
@@ -180,7 +180,7 @@ public class BufferRetrievalNodeTests : IDisposable
                         new Dictionary<string, BsonValue> { ["a"] = j }));
                 }
 
-                buffer.TryCloseCurrentChunk(true);
+                buffer.TryCloseCurrentChunk(dispose: true);
 
                 var closed = buffer.GetClosedChunks().ToList();
                 Assert.True(closed.Count == 1, $"iteration {i}: expected 1 closed chunk, got {closed.Count}");
@@ -230,7 +230,7 @@ public class BufferRetrievalNodeTests : IDisposable
             ["z"] = 5
         }));
 
-        dataBuffer.TryCloseCurrentChunk(true);
+        dataBuffer.TryCloseCurrentChunk(dispose: true);
         return dataBuffer;
     }
 

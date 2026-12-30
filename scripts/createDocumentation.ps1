@@ -1,4 +1,4 @@
-param ($configuration = "Release", $frameworkVersion = "net10.0")
+param ($configuration = "Release", $frameworkVersion = "net11.0")
 
 # Install/update the API doc generator (provides the 'mmxmldoc2md' command used below).
 dotnet tool update --global Meshmakers.XMLDoc2Markdown

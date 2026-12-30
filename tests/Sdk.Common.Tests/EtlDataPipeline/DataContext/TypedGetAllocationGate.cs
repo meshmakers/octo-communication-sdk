@@ -56,9 +56,9 @@ public class TypedGetAllocationGate
             itemsEl.Deserialize<JsonNode>(SystemTextJsonOptions.Default)!.Deserialize<int[]>(SystemTextJsonOptions.Default));
 
         // Frozen absolute ceiling. Element-direct Get<int[]> of 200k ints measures ≈ 2.9 MB on
-        // net10.0; the old element→node→T double round-trip (reproduced here as oldRoundTripAlloc,
+        // net11.0; the old element→node→T double round-trip (reproduced here as oldRoundTripAlloc,
         // ≈ 6.3 MB) is well above it, so a regression back to per-call node materialization trips
-        // the ceiling. Deliberately ABSOLUTE rather than relative: on net10.0 JsonNode.Deserialize
+        // the ceiling. Deliberately ABSOLUTE rather than relative: on net11.0 JsonNode.Deserialize
         // narrowed the node-vs-element gap (getAlloc*2 ≈ 0.88×oldRoundTrip — only ~12% margin), so a
         // relative "< half" check is too tight to be stable. (See the LiftedRead/option-a finding.)
         Assert.True(getAlloc < 4_500_000,

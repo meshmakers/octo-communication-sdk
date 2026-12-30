@@ -18,7 +18,7 @@ public record AdapterStartup
     public AdapterConfigurationDto Configuration { get; init; } = null!;
 
     /// <summary>
-    ///     Gets or sets whether to start the event hub (MassTransit bus) during startup.
+    ///     Gets or sets whether to start the event hub (the message bus) during startup.
     ///     Set to false for configuration updates where the bus is already running.
     /// </summary>
     public bool StartEventHub { get; init; } = true;

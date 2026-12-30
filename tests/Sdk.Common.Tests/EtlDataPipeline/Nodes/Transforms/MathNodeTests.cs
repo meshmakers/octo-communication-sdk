@@ -901,8 +901,10 @@ public class MathNodeTests(NodeFixture fixture) : IClassFixture<NodeFixture>
         await new MathNode(A.Fake<NodeDelegate>()).ProcessObjectAsync(dataContext, nodeContext);
 
         Assert.Equal(expected, dataContext.Get<double>("$.values[0].rounded"));
-        // bit for bit the value Math.Round(double, int) gives
-        Assert.Equal(Math.Round(amount, 2), dataContext.Get<double>("$.values[0].rounded"));
+        // bit for bit the value Math.Round(double, int) gave up to .NET 10; .NET 11 rounds the exact binary value
+        // instead (2.675 -> 2.67), so the oracle is LegacyNumeric.Round, which keeps the scaling of .NET 10
+        Assert.Equal(Meshmakers.Common.Shared.LegacyNumeric.Round(amount, 2),
+            dataContext.Get<double>("$.values[0].rounded"));
     }
 
     [Fact]
