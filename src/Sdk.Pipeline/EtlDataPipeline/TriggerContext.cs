@@ -37,6 +37,12 @@ public abstract class TriggerContext(
     /// <inheritdoc />
     public RtEntityId PipelineRtEntityId { get; } = pipelineRtEntityId;
 
+    /// <summary>
+    /// Completes when the triggers of the registration this context belongs to begin to stop. Null for a context that was
+    /// not created by a <see cref="PipelineRegistration" />.
+    /// </summary>
+    internal Task? TriggersStopping { get; set; }
+
     /// <inheritdoc />
     public async Task<object?> ExecuteAsync(ExecutePipelineOptions executePipelineOptions, object? input = null)
     {

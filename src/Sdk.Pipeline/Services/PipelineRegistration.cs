@@ -211,6 +211,11 @@ public record PipelineRegistration(
             var triggerContext =
                 contextCreatorService.CreateTriggerContext(TenantId, DataFlowRtId, PipelineRtEntityId, nodeContext,
                     GlobalConfiguration);
+            if (triggerContext is TriggerContext ownContext)
+            {
+                ownContext.TriggersStopping = TriggersStopping;
+            }
+
             try
             {
                 await node.StartAsync(triggerContext);
@@ -250,6 +255,7 @@ public record PipelineRegistration(
     /// </summary>
     private async Task StopStartedTriggerNodesBestEffortAsync()
     {
+        _triggersStopping.TrySetResult();
         while (_triggerPipelineNodes.TryTake(out var triggerTuple))
         {
             try

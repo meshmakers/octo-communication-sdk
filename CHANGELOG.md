@@ -55,7 +55,7 @@ collect under `Unreleased` until the next communication release train.
 ### Added
 
 - Runs of a pipeline, or of a named group of pipelines of a tenant, can be kept from overlapping (AB#11359): the optional
-  setting `concurrency` on every trigger with `group`, `whenBusy` (`Reject`, `Wait`, `Coalesce`) and `maxWait`. Without it
+  setting `concurrency` on triggers with `group`, `whenBusy` (`Reject`, `Wait`, `Coalesce`) and `maxWait`. Without it
   every trigger behaves as before. `FromPipelineDataEvent@1` and `FromExecutePipelineCommand@1` answer or report a refused
   start with a code (`PIPELINE_RUN_ACTIVE`, `PIPELINE_RUN_WAIT_TIMEOUT`, `PIPELINE_RUN_NESTED`,
   `PIPELINE_RUN_WAIT_CANCELLED`); an event that waits during a new deployment goes back to its queue. `FromHttpRequest@2`

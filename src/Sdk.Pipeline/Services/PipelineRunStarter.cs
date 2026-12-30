@@ -157,8 +157,9 @@ internal sealed class PipelineRunStarter(
     }
 
     /// <summary>
-    ///     For a trigger that does not care for its waiting starts: ends the wait when the triggers of the pipeline stop.
-    ///     Otherwise the start would run the new definition with the input of a trigger that is no longer there.
+    ///     For a trigger that does not care for its waiting starts: ends the wait when the triggers of its deployment stop,
+    ///     and at once when they have begun to stop before. Otherwise the start would run the new definition with the input
+    ///     of a trigger that is no longer there.
     /// </summary>
     private async Task StartUnlessDeployedAgainAsync(ITriggerContext context, ExecutePipelineOptions options,
         PipelineRunRequest request, long startedAt, Func<Guid, IPipelineRunSlot, Task> startRun)
@@ -178,23 +179,33 @@ internal sealed class PipelineRunStarter(
 
     private async Task CancelWhenTriggersStopAsync(ITriggerContext context, CancellationTokenSource ended)
     {
-        var registry = serviceProvider.GetRequiredService<IPipelineRegistryService>();
         try
         {
-            PipelineRegistration? registration;
-            // A new trigger can start a run just before its pipeline is registered.
-            while (!registry.TryGetPipelineRegistration(context.TenantId, context.PipelineRtEntityId, out registration))
-            {
-                await Task.Delay(RegistrationPollInterval, _timeProvider, ended.Token).ConfigureAwait(false);
-            }
-
-            await registration.TriggersStopping.WaitAsync(ended.Token).ConfigureAwait(false);
+            var stopping = (context as TriggerContext)?.TriggersStopping ??
+                           await FindTriggersStoppingAsync(context, ended.Token).ConfigureAwait(false);
+            await stopping.WaitAsync(ended.Token).ConfigureAwait(false);
             await ended.CancelAsync().ConfigureAwait(false);
         }
         catch (OperationCanceledException)
         {
             // The start is through.
         }
+    }
+
+    /// <summary>
+    ///     For a context that does not know its registration: takes the one that is registered now.
+    /// </summary>
+    private async Task<Task> FindTriggersStoppingAsync(ITriggerContext context, CancellationToken cancellationToken)
+    {
+        var registry = serviceProvider.GetRequiredService<IPipelineRegistryService>();
+        PipelineRegistration? registration;
+        // A new trigger can start a run just before its pipeline is registered.
+        while (!registry.TryGetPipelineRegistration(context.TenantId, context.PipelineRtEntityId, out registration))
+        {
+            await Task.Delay(RegistrationPollInterval, _timeProvider, cancellationToken).ConfigureAwait(false);
+        }
+
+        return registration.TriggersStopping;
     }
 
     /// <summary>

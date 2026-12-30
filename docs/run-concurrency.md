@@ -5,7 +5,7 @@ applies_to: src/Sdk.Pipeline/Services/*PipelineRun*.cs, src/Sdk.Pipeline/EtlData
 
 # Keeping runs apart
 
-`concurrency` on any trigger (`TriggerNodeConfiguration`) keeps the runs of a pipeline, or of a named group of pipelines of
+`concurrency` on a trigger (`TriggerNodeConfiguration`) keeps the runs of a pipeline, or of a named group of pipelines of
 one tenant, from overlapping. It is **opt-in**: without it a trigger starts its runs independently of the active ones.
 
 ```yaml
@@ -34,13 +34,33 @@ deployment error:
 - `Coalesce` on a trigger that is not scheduled: the input of a start would be lost.
 - `concurrency` together with `allowConcurrentExecution: true` (`IAllowConcurrentExecutionConfiguration`).
 - `concurrency` on a trigger that cannot deal with a refused start yet (`[NodeConcurrencyNotSupported("reason")]` on its
-  configuration record). The error starts with `PIPELINE_CONCURRENCY_NOT_SUPPORTED` and names the trigger. These are
-  `FromEmail@1`, `FromMicrosoftGraphEmail@1` and `FromSendNotification@1` of octo-mesh-adapter: a mail could end in the
-  failure folder without a run or be imported twice, and a refused notification run could start later after all.
+  configuration record). The error starts with `PIPELINE_CONCURRENCY_NOT_SUPPORTED` and names the trigger. The table below
+  lists these triggers.
 
 A trigger declares with `[NodeRunStartKind(...)]` on its configuration record how its runs come about; without the
 attribute it is `Event`. The rule of a trigger without the setting comes from `IPipelineRunDefaultPolicy`, the one place to
 change when a kind of trigger is to be protected without it.
+
+## Which triggers support it
+
+| Trigger | `concurrency` | A start that is refused or ended |
+|---|---|---|
+| `FromHttpRequest@1`, `FromHttpRequest@2` | yes | 409 to the caller |
+| `FromExecutePipelineCommand@1` | yes | error to the caller |
+| `FromPipelineDataEvent@1` | yes | failed execution; an event that waits during a new deployment goes back to its queue |
+| `FromPipelineTriggerEvent@1` | yes, also `Coalesce` | failed execution; the next tick comes anyway |
+| `FromPolling@1` | yes | failed execution; the next interval comes anyway |
+| `FromNotificationSchedule@1` | yes | failed execution; the preference is served again with its next tick |
+| `FromWatchRtEntity@1` | yes | failed execution; the change is not offered again, so read the state instead of relying on every change |
+| `FromEmail@1` | refused | the mails would not be offered again, or be imported twice |
+| `FromMicrosoftGraphEmail@1` | refused | the mail would count as a failed import, or be imported twice |
+| `FromMicrosoftGraph@1`, `FromSignal@1` | refused | the messages count as read before the run starts and would be lost |
+| `FromTeamsBot@1` | refused | the message would be acknowledged without a run, and a long wait makes the Bot Framework send it again |
+| `FromSendNotification@1` | refused | the refused run would start later after all |
+
+A new trigger has to be decided: either its starts can be refused without a hidden loss, a late start or a second run, or it
+carries `[NodeConcurrencyNotSupported]`. `TriggerConcurrencySupportTests` (here and in octo-mesh-adapter) fails for a trigger
+that is in neither group. Triggers of other adapters accept the setting as long as they do not carry the attribute.
 
 ## The guard
 
@@ -117,8 +137,10 @@ tick goes back to its queue; after the restart it waits anew. The adapter does n
 enabled: a tick that fired before its trigger was disabled runs, as one that is still in the queue does.
 
 The other triggers end their waiting starts. A trigger that sets neither `IsSameTrigger` nor `StartCancellation`, for
-example `FromPolling@1`, needs nothing for that: the starter ends the wait when the triggers of the pipeline stop, and
-reports a failed execution with `PIPELINE_RUN_WAIT_CANCELLED`.
+example `FromPolling@1`, needs nothing for that: the starter ends the wait when the triggers of its own deployment stop, and
+reports a failed execution with `PIPELINE_RUN_WAIT_CANCELLED`. A start that such a trigger begins while it is being stopped
+ends the same way, at once. Only a trigger context that does not derive from `TriggerContext` cannot tell its own deployment
+from the next one.
 
 A bus trigger passes a token in `ExecutePipelineOptions.StartCancellation` and cancels it in `StopAsync`, after it has begun
 to stop its endpoints. Otherwise the stop would wait up to 30 seconds for the waiting start. A run that has begun is not
