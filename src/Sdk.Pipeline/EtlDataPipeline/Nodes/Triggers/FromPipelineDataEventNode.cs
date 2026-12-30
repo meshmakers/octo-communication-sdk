@@ -205,8 +205,10 @@ internal class FromPipelineDataEventNode(
         {
             try
             {
-                // The outer task ends when the message is handed over, the inner one when the broker has confirmed it.
-                await await distributionEventHubService.SendAsync(address, message, timeout.Token);
+                // Both tasks: the event hub may tie the confirm of the broker to either of them. The limit is applied here
+                // as well, because the event hub does not end a send that already waits for the confirm.
+                await distributionEventHubService.SendAsync(address, message, timeout.Token).Unwrap()
+                    .WaitAsync(timeout.Token);
                 context.NodeContext.Info("The pipeline is stopping: a waiting pipeline data event was sent back to its queue");
                 return;
             }

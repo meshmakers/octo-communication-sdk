@@ -32,7 +32,8 @@ public sealed class WaitingStartRedeployTests(RabbitMqFixture broker, ITestOutpu
         await SendEventAsync(adapter, "warm-up");
 
         proxy.HoldAnswers();
-        var sent = await adapter.Hub.SendAsync(QueueAddress, Event("held"), Ct);
+        // Both tasks, as the trigger awaits them: the event hub may tie the confirm to either.
+        var sent = adapter.Hub.SendAsync(QueueAddress, Event("held"), Ct).Unwrap();
         await UntilAsync(async () => (await QueueAsync()).Ready == 2, "the broker has the message");
         await Task.Delay(TimeSpan.FromSeconds(1), Ct);
         Assert.False(sent.IsCompleted, $"run {run}: completed without the confirm");
@@ -49,7 +50,7 @@ public sealed class WaitingStartRedeployTests(RabbitMqFixture broker, ITestOutpu
         await using var adapter = await StartAdapterAsync(proxy);
         var busy = await StartWaitingEventAsync(adapter, "A");
         // Opens the connection for sending, which needs answers of the broker.
-        await adapter.Hub.SendAsync(new Uri("queue:other"), Event("warm-up"), Ct);
+        await await adapter.Hub.SendAsync(new Uri("queue:other"), Event("warm-up"), Ct);
 
         proxy.HoldAnswers();
         var clock = Stopwatch.StartNew();
