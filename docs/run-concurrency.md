@@ -50,7 +50,8 @@ Group names are trimmed and compared without regard to case. Tenants never affec
 - **A slot is released by the end of the run and by nothing else.** There is no expiry, because an expired slot would allow
   the overlap. A run that hangs holds its slot until the adapter restarts; the guard logs a warning every 15 minutes.
 - **`Coalesce`**: all starts during an active run become one run after it. A restart of the adapter loses the noted run
-  until the next tick; a new deployment does not.
+  until the next tick; a new deployment does not. When its turn comes, the noted run follows the new definition like a
+  waiting start (below); it is reported as a failed execution when its trigger is gone.
 - **Nested runs**: a start whose caller waits for the result (`ToPipelineDataEvent@1` with `awaitResult`) and which would
   have to wait for that caller is refused at once. A cycle over several pipelines or over HTTP is not recognised; the
   longest wait ends it.
@@ -85,7 +86,7 @@ when no active run is in the way). Any other failure stays a 500. A caller who d
 
 ## Waiting starts and a new deployment
 
-**HTTP requests keep their place.** The trigger sets `ExecutePipelineOptions.IsSameTrigger`; the starter then follows the
+**HTTP requests and ticks of the cron trigger keep their place.** The trigger sets `ExecutePipelineOptions.IsSameTrigger`; the starter then follows the
 pipeline across deployments, compares the new definition as soon as it is registered and again before the run starts:
 
 - The trigger is there with the same settings: the start keeps its place and runs with the new definition.
@@ -94,7 +95,15 @@ pipeline across deployments, compares the new definition as soon as it is regist
   `FromHttpRequest@2` other access rules (`allowAnonymous`, `requiredRoles`) count as another trigger, because the waiting
   caller was let in by the old ones.
 
-`maxWait` counts from the first wait; a deployment does not start it again. The other triggers end their waiting starts:
+`maxWait` counts from the first wait; a deployment does not start it again.
+
+**Cron trigger** (`FromPipelineTriggerEvent@1`, octo-mesh-adapter): when the pipeline is deployed again, the handler of a
+waiting tick returns, so the endpoint can stop, and the start goes on waiting in the process. The tick is acknowledged by
+then: if the process ends hard before its run, it is lost until the next one. When the adapter stops in order, the waiting
+tick goes back to its queue; after the restart it waits anew. The adapter does not know whether the schedule is still
+enabled: a tick that fired before its trigger was disabled runs, as one that is still in the queue does.
+
+The other triggers end their waiting starts:
 
 A bus trigger passes a token in `ExecutePipelineOptions.StartCancellation` and cancels it in `StopAsync`, after it has begun
 to stop its endpoints. Otherwise the stop would wait up to 30 seconds for the waiting start. A run that has begun is not

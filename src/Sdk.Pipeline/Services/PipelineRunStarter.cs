@@ -71,6 +71,17 @@ internal sealed class PipelineRunStarter(
 
         var startedAt = _timeProvider.GetTimestamp();
         var policy = policyResolver.Resolve(context.NodeContext.GetNodeConfiguration<ITriggerNodeConfiguration>());
+        await StartUnderAsync(context, options, pipelineExecutionId, policy, startedAt, startRun).ConfigureAwait(false);
+        return pipelineExecutionId;
+    }
+
+    /// <summary>
+    ///     Waits and starts the run under <paramref name="policy" />, or under the settings of each new definition that
+    ///     arrives while the start waits.
+    /// </summary>
+    private async Task StartUnderAsync(ITriggerContext context, ExecutePipelineOptions options, Guid pipelineExecutionId,
+        PipelineRunPolicy policy, long startedAt, Func<Guid, IPipelineRunSlot, Task> startRun)
+    {
         try
         {
             for (var next = (PipelineRunPolicy?)policy; next != null;)
@@ -83,7 +94,7 @@ internal sealed class PipelineRunStarter(
                 };
                 request = request with
                 {
-                    FollowUp = slot => RunFollowUpAsync(context, options, request, slot, startRun)
+                    FollowUp = slot => RunFollowUpAsync(context, options, request, startedAt, slot, startRun)
                 };
                 next = await TryStartAsync(context, options, request, startRun).ConfigureAwait(false);
             }
@@ -94,8 +105,6 @@ internal sealed class PipelineRunStarter(
             await ReportNotStartedAsync(context, options, pipelineExecutionId, e).ConfigureAwait(false);
             throw;
         }
-
-        return pipelineExecutionId;
     }
 
     /// <summary>
@@ -119,16 +128,26 @@ internal sealed class PipelineRunStarter(
             return changed;
         }
 
+        return await StartUnlessChangedAsync(context, options, request, slot, startRun).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    ///     Starts the run whose turn it is, unless a new deployment came in the last moment.
+    /// </summary>
+    /// <returns>Null when the run started, or the changed settings; the slot is released then</returns>
+    private async Task<PipelineRunPolicy?> StartUnlessChangedAsync(ITriggerContext context,
+        ExecutePipelineOptions options, PipelineRunRequest request, IPipelineRunSlot slot,
+        Func<Guid, IPipelineRunSlot, Task> startRun)
+    {
         try
         {
-            // Again, now that it is the turn of this start: a new deployment may have come in the last moment.
             var registration = await WaitForRegistrationAsync(context, options, request, options.StartCancellation)
                 .ConfigureAwait(false);
-            changed = GetCurrentPolicy(registration, options, request);
-            if (changed != request.Policy)
+            var current = GetCurrentPolicy(registration, options, request);
+            if (current != request.Policy)
             {
                 slot.Dispose();
-                return changed;
+                return current;
             }
 
             await startRun(request.PipelineExecutionId, slot).ConfigureAwait(false);
@@ -207,20 +226,51 @@ internal sealed class PipelineRunStarter(
     }
 
     private async Task RunFollowUpAsync(ITriggerContext context, ExecutePipelineOptions options,
-        PipelineRunRequest request, IPipelineRunSlot slot, Func<Guid, IPipelineRunSlot, Task> startRun)
+        PipelineRunRequest request, long startedAt, IPipelineRunSlot slot, Func<Guid, IPipelineRunSlot, Task> startRun)
     {
         try
         {
-            // The trigger that noted the run may be gone after a new deployment; the noted run still takes place.
-            await StartInSlotAsync(context, options, request, slot, startRun, CancellationToken.None)
-                .ConfigureAwait(false);
+            if (options.IsSameTrigger == null)
+            {
+                await StartInSlotAsync(context, options, request, slot, startRun, CancellationToken.None)
+                    .ConfigureAwait(false);
+            }
+            else if (await StartFollowUpAsync(context, options, request, slot, startRun).ConfigureAwait(false) is
+                     { } changed)
+            {
+                await StartUnderAsync(context, options, request.PipelineExecutionId, changed, startedAt, startRun)
+                    .ConfigureAwait(false);
+            }
+
             // Nobody else waits for this run, and its end has to be reported.
             await context.EndExecutePipelineAsync(request.PipelineExecutionId).ConfigureAwait(false);
+        }
+        catch (PipelineRunCoalescedException)
+        {
+            // Under the new settings another run is active: noted again.
         }
         catch (Exception e)
         {
             context.NodeContext.PipelineRunFailure(e, "[{TenantId}] Follow-up run {PipelineExecutionId} failed",
                 context.TenantId, request.PipelineExecutionId);
+        }
+    }
+
+    /// <summary>
+    ///     As <see cref="StartUnlessChangedAsync" />. Its trigger has long been acknowledged, so a noted run that is refused
+    ///     is always reported.
+    /// </summary>
+    private async Task<PipelineRunPolicy?> StartFollowUpAsync(ITriggerContext context, ExecutePipelineOptions options,
+        PipelineRunRequest request, IPipelineRunSlot slot, Func<Guid, IPipelineRunSlot, Task> startRun)
+    {
+        try
+        {
+            return await StartUnlessChangedAsync(context, options, request, slot, startRun).ConfigureAwait(false);
+        }
+        catch (PipelineRunRefusedException e)
+        {
+            await ReportNotStartedAsync(context, options, request.PipelineExecutionId, e).ConfigureAwait(false);
+            throw;
         }
     }
 
