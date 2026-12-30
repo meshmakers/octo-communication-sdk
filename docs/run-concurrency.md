@@ -97,6 +97,9 @@ pipeline across deployments, compares the new definition as soon as it is regist
 
 `maxWait` counts from the first wait; a deployment does not start it again.
 
+**Cron trigger without the setting**: the stop of its endpoint waits up to 30 seconds for the active run. A run that takes
+longer goes on, and the next tick starts a run of the new deployment beside it. Give long scheduled runs the setting.
+
 **Cron trigger** (`FromPipelineTriggerEvent@1`, octo-mesh-adapter): when the pipeline is deployed again, the handler of a
 waiting tick returns, so the endpoint can stop, and the start goes on waiting in the process. The tick is acknowledged by
 then: if the process ends hard before its run, it is lost until the next one. When the adapter stops in order, the waiting
