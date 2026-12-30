@@ -69,21 +69,24 @@ internal sealed class PipelineRunStarter(
             return pipelineExecutionId;
         }
 
+        var startedAt = _timeProvider.GetTimestamp();
         var policy = policyResolver.Resolve(context.NodeContext.GetNodeConfiguration<ITriggerNodeConfiguration>());
-        var request = new PipelineRunRequest(context.TenantId, context.PipelineRtEntityId, pipelineExecutionId, policy)
-        {
-            CallingPipeline = options.CallingPipeline
-        };
-        request = request with
-        {
-            FollowUp = slot => RunFollowUpAsync(context, options, request, slot, startRun)
-        };
-
         try
         {
-            var slot = await guard.AcquireAsync(request, options.StartCancellation).ConfigureAwait(false);
-            await StartInSlotAsync(context, options, request, slot, startRun, options.StartCancellation)
-                .ConfigureAwait(false);
+            for (var next = (PipelineRunPolicy?)policy; next != null;)
+            {
+                var request = new PipelineRunRequest(context.TenantId, context.PipelineRtEntityId, pipelineExecutionId,
+                    next)
+                {
+                    CallingPipeline = options.CallingPipeline,
+                    Waited = _timeProvider.GetElapsedTime(startedAt)
+                };
+                request = request with
+                {
+                    FollowUp = slot => RunFollowUpAsync(context, options, request, slot, startRun)
+                };
+                next = await TryStartAsync(context, options, request, startRun).ConfigureAwait(false);
+            }
         }
         catch (PipelineRunRefusedException e) when (e.Refusal != PipelineRunRefusal.WaitCancelled &&
                                                     !options.RefusalIsAnswered)
@@ -93,6 +96,114 @@ internal sealed class PipelineRunStarter(
         }
 
         return pipelineExecutionId;
+    }
+
+    /// <summary>
+    ///     Waits and starts the run under the settings of <paramref name="request" />.
+    /// </summary>
+    /// <returns>Null when the run started, or the settings of a new definition the start has to wait under instead</returns>
+    private async Task<PipelineRunPolicy?> TryStartAsync(ITriggerContext context, ExecutePipelineOptions options,
+        PipelineRunRequest request, Func<Guid, IPipelineRunSlot, Task> startRun)
+    {
+        if (options.IsSameTrigger == null || request.Policy.Mode == PipelineRunMode.Parallel)
+        {
+            var ownSlot = await guard.AcquireAsync(request, options.StartCancellation).ConfigureAwait(false);
+            await StartInSlotAsync(context, options, request, ownSlot, startRun, options.StartCancellation)
+                .ConfigureAwait(false);
+            return null;
+        }
+
+        var (slot, changed) = await AcquireAcrossDeploymentsAsync(context, options, request).ConfigureAwait(false);
+        if (slot == null)
+        {
+            return changed;
+        }
+
+        try
+        {
+            // Again, now that it is the turn of this start: a new deployment may have come in the last moment.
+            var registration = await WaitForRegistrationAsync(context, options, request, options.StartCancellation)
+                .ConfigureAwait(false);
+            changed = GetCurrentPolicy(registration, options, request);
+            if (changed != request.Policy)
+            {
+                slot.Dispose();
+                return changed;
+            }
+
+            await startRun(request.PipelineExecutionId, slot).ConfigureAwait(false);
+            return null;
+        }
+        catch
+        {
+            slot.Dispose();
+            throw;
+        }
+    }
+
+    /// <summary>
+    ///     Waits for the slot and looks at the new definition each time the pipeline is deployed again. The start keeps its
+    ///     place unless the settings of its trigger changed.
+    /// </summary>
+    /// <returns>The slot, or the changed settings</returns>
+    private async Task<(IPipelineRunSlot? Slot, PipelineRunPolicy? Changed)> AcquireAcrossDeploymentsAsync(
+        ITriggerContext context, ExecutePipelineOptions options, PipelineRunRequest request)
+    {
+        using var ended = CancellationTokenSource.CreateLinkedTokenSource(options.StartCancellation);
+        var acquiring = guard.AcquireAsync(request, ended.Token);
+        try
+        {
+            var registry = serviceProvider.GetRequiredService<IPipelineRegistryService>();
+            registry.TryGetPipelineRegistration(context.TenantId, context.PipelineRtEntityId, out var registration);
+            while (!acquiring.IsCompleted)
+            {
+                // ReSharper disable once ConditionIsAlwaysTrueOrFalseAccordingToNullableAPIContract
+                if (registration != null && !registration.TriggersStopping.IsCompleted)
+                {
+                    await Task.WhenAny(acquiring, registration.TriggersStopping).ConfigureAwait(false);
+                    continue;
+                }
+
+                registration = await WaitForRegistrationAsync(context, options, request, ended.Token)
+                    .ConfigureAwait(false);
+                var current = GetCurrentPolicy(registration, options, request);
+                if (current != request.Policy)
+                {
+                    await LeaveLineAsync(acquiring, ended).ConfigureAwait(false);
+                    return (null, current);
+                }
+            }
+
+            return (await acquiring.ConfigureAwait(false), null);
+        }
+        catch
+        {
+            await LeaveLineAsync(acquiring, ended).ConfigureAwait(false);
+            throw;
+        }
+    }
+
+    private static async Task LeaveLineAsync(Task<IPipelineRunSlot> acquiring, CancellationTokenSource ended)
+    {
+        await ended.CancelAsync().ConfigureAwait(false);
+        try
+        {
+            (await acquiring.ConfigureAwait(false)).Dispose();
+        }
+        catch (PipelineExecutionException)
+        {
+            // It got no slot.
+        }
+    }
+
+    private PipelineRunPolicy GetCurrentPolicy(PipelineRegistration registration, ExecutePipelineOptions options,
+        PipelineRunRequest request)
+    {
+        var trigger = registration.NodeDefinitionRoot.Triggers?.OfType<ITriggerNodeConfiguration>()
+            .FirstOrDefault(options.IsSameTrigger!);
+        return trigger == null
+            ? throw PipelineRunRefusedException.TriggerGone(request)
+            : policyResolver.Resolve(trigger);
     }
 
     private async Task RunFollowUpAsync(ITriggerContext context, ExecutePipelineOptions options,
@@ -133,7 +244,7 @@ internal sealed class PipelineRunStarter(
         }
     }
 
-    private async Task WaitForRegistrationAsync(ITriggerContext context, ExecutePipelineOptions options,
+    private async Task<PipelineRegistration> WaitForRegistrationAsync(ITriggerContext context, ExecutePipelineOptions options,
         PipelineRunRequest request, CancellationToken cancellationToken)
     {
         var registry = serviceProvider.GetRequiredService<IPipelineRegistryService>();
@@ -141,10 +252,16 @@ internal sealed class PipelineRunStarter(
         try
         {
             cancellationToken.ThrowIfCancellationRequested();
-            while (!registry.TryGetPipelineRegistration(context.TenantId, context.PipelineRtEntityId, out _))
+            PipelineRegistration? registration;
+            while (!registry.TryGetPipelineRegistration(context.TenantId, context.PipelineRtEntityId, out registration!))
             {
                 if (_timeProvider.GetElapsedTime(startedAt) >= RegistrationTimeout)
                 {
+                    if (options.IsSameTrigger != null)
+                    {
+                        throw PipelineRunRefusedException.TriggerGone(request);
+                    }
+
                     var notFound =
                         PipelineExecutionException.PipelineNotFound(context.TenantId, context.PipelineRtEntityId);
                     if (!options.RefusalIsAnswered)
@@ -158,6 +275,8 @@ internal sealed class PipelineRunStarter(
 
                 await Task.Delay(RegistrationPollInterval, _timeProvider, cancellationToken).ConfigureAwait(false);
             }
+
+            return registration;
         }
         catch (OperationCanceledException)
         {

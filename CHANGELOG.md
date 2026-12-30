@@ -58,7 +58,9 @@ collect under `Unreleased` until the next communication release train.
   setting `concurrency` on every trigger with `group`, `whenBusy` (`Reject`, `Wait`, `Coalesce`) and `maxWait`. Without it
   every trigger behaves as before. `FromPipelineDataEvent@1` and `FromExecutePipelineCommand@1` answer or report a refused
   start with a code (`PIPELINE_RUN_ACTIVE`, `PIPELINE_RUN_WAIT_TIMEOUT`, `PIPELINE_RUN_NESTED`,
-  `PIPELINE_RUN_WAIT_CANCELLED`); an event that waits during a new deployment goes back to its queue. An adapter with its
+  `PIPELINE_RUN_WAIT_CANCELLED`); an event that waits during a new deployment goes back to its queue. `FromHttpRequest@2`
+  answers a refused start with 409 (`errorMessage`, `errorCode`, `activeExecutionId`); a waiting request keeps its place
+  during a new deployment and gets `PIPELINE_RUN_TRIGGER_GONE` when its route is no longer there. An adapter with its
   own `ITriggerContext` starts its runs through `IPipelineRunStarter`. Details: `docs/run-concurrency.md`.
 
 - A frozen non-web adapter is restarted (AB#11759): `AdapterLivenessHeartbeatService` rewrites the heartbeat file

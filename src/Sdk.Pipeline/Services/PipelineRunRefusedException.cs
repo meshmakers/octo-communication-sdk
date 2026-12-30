@@ -25,7 +25,12 @@ public enum PipelineRunRefusal
     /// <summary>
     ///     Its wait was ended from outside, for example by a new deployment of the pipeline.
     /// </summary>
-    WaitCancelled = 3
+    WaitCancelled = 3,
+
+    /// <summary>
+    ///     The pipeline was deployed again or removed while the start waited, and its trigger is not part of it any more.
+    /// </summary>
+    TriggerGone = 4
 }
 
 /// <summary>
@@ -53,6 +58,11 @@ public class PipelineRunRefusedException : PipelineExecutionException
     ///     Error code of <see cref="PipelineRunRefusal.WaitCancelled" />. The caller can safely start again.
     /// </summary>
     public const string WaitCancelledErrorCode = "PIPELINE_RUN_WAIT_CANCELLED";
+
+    /// <summary>
+    ///     Error code of <see cref="PipelineRunRefusal.TriggerGone" />.
+    /// </summary>
+    public const string TriggerGoneErrorCode = "PIPELINE_RUN_TRIGGER_GONE";
 
     private PipelineRunRefusedException(PipelineRunRefusal refusal, string errorCode, string message,
         PipelineRunInfo? activeRun) : base($"{errorCode}: {message}")
@@ -101,6 +111,13 @@ public class PipelineRunRefusedException : PipelineExecutionException
     {
         return new PipelineRunRefusedException(PipelineRunRefusal.WaitCancelled, WaitCancelledErrorCode,
             $"{Pipeline(request)} was not started: its wait was ended, because the pipeline is deployed again, the adapter stops or the caller has gone. Nothing was executed, it can be started again",
+            null);
+    }
+
+    internal static PipelineRunRefusedException TriggerGone(PipelineRunRequest request)
+    {
+        return new PipelineRunRefusedException(PipelineRunRefusal.TriggerGone, TriggerGoneErrorCode,
+            $"{Pipeline(request)} was not started: while the start waited, the pipeline was deployed again or removed, and it no longer has the trigger the start came from. Nothing was executed",
             null);
     }
 

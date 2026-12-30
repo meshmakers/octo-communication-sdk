@@ -37,6 +37,14 @@ public record PipelineRegistration(
     /// </summary>
     private readonly ConcurrentBag<Tuple<ITriggerPipelineNode, ITriggerContext>> _triggerPipelineNodes = new();
 
+    private readonly TaskCompletionSource _triggersStopping = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    /// <summary>
+    /// Completes when the triggers begin to stop: the pipeline is deployed again or removed. The registration is out of
+    /// the registry by then.
+    /// </summary>
+    internal Task TriggersStopping => _triggersStopping.Task;
+
     /// <summary>
     /// Returns true if the pipeline is running in debug mode
     /// </summary>
@@ -273,6 +281,7 @@ public record PipelineRegistration(
     /// </summary>
     public async Task StopTriggerPipelineNodesAsync()
     {
+        _triggersStopping.TrySetResult();
         if (NodeDefinitionRoot.Triggers == null)
         {
             throw PipelineExecutionException.PipelineTriggerMissing(TenantId, PipelineRtEntityId);

@@ -1,6 +1,7 @@
 using Meshmakers.Octo.Communication.Contracts.DataTransferObjects;
 using Meshmakers.Octo.Communication.Contracts.MessageObjects;
 using Meshmakers.Octo.ConstructionKit.Contracts;
+using Meshmakers.Octo.Sdk.Common.EtlDataPipeline.Configuration;
 
 namespace Meshmakers.Octo.Sdk.Common.Services;
 
@@ -105,6 +106,14 @@ public class ExecutePipelineOptions(DateTime transactionStartedDateTime)
     /// has started is not affected, and neither is a start without the <c>concurrency</c> setting.
     /// </summary>
     public CancellationToken StartCancellation { get; set; }
+
+    /// <summary>
+    /// Set by a trigger whose waiting start keeps its place when the pipeline is deployed again. Tells whether a trigger of
+    /// the new definition is the one the start came from; the start then runs with the new definition and its
+    /// <c>concurrency</c> setting. Without a match it is refused with <see cref="PipelineRunRefusal.TriggerGone" />. Null
+    /// when the trigger ends its waiting starts itself, see <see cref="StartCancellation" />.
+    /// </summary>
+    public Func<ITriggerNodeConfiguration, bool>? IsSameTrigger { get; set; }
 
     /// <summary>
     /// The pipeline whose run waits for the result of this one, null when no run does. A start that would wait for a run

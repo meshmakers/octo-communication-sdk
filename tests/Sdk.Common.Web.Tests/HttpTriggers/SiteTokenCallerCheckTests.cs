@@ -147,7 +147,8 @@ public class SiteTokenCallerCheckTests
         await service.SendRequestAsync(context);
 
         Assert.Null(data!["principal"]);
-        Assert.Same(TriggerCallerContext.Anonymous, caller);
+        // The route service adds only the end of the request.
+        Assert.Equal(TriggerCallerContext.Anonymous, caller! with { RequestAborted = CancellationToken.None });
     }
 
     [Fact]

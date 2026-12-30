@@ -41,9 +41,17 @@ internal class FromHttpRequestNode2(
                     new ExecutePipelineOptions(DateTime.UtcNow)
                     {
                         VerifiedPrincipal = caller.Principal,
-                        CallerAccessToken = caller.RawAccessToken
+                        CallerAccessToken = caller.RawAccessToken,
+                        RefusalIsAnswered = true,
+                        StartCancellation = caller.RequestAborted,
+                        IsSameTrigger = t => t is FromHttpRequestNodeConfiguration2 other && IsSameRoute(c, other)
                     }, input);
                 return result == null ? null : JsonSerializer.SerializeToNode(result, SystemTextJsonOptions.Default);
+            }
+            catch (PipelineRunRefusedException)
+            {
+                // Not a failed run. The route service answers it.
+                throw;
             }
             catch (Exception e)
             {
@@ -64,6 +72,17 @@ internal class FromHttpRequestNode2(
         _dryRunEndpoint = dryRunEndpoints.Register(context, c);
 
         await audit.RouteRegisteredAsync(context.TenantId, routeOptions);
+    }
+
+    /// <summary>
+    ///     Whether a waiting request may run with a new definition. It was let in by the access rules of the old one, so these
+    ///     have to be the same.
+    /// </summary>
+    private static bool IsSameRoute(FromHttpRequestNodeConfiguration2 old, FromHttpRequestNodeConfiguration2 other)
+    {
+        return old.Method == other.Method && string.Equals(old.Path, other.Path, StringComparison.OrdinalIgnoreCase) &&
+               old.AllowAnonymous == other.AllowAnonymous &&
+               old.RequiredRoles.Order().SequenceEqual(other.RequiredRoles.Order());
     }
 
     public async Task StopAsync(ITriggerContext context)

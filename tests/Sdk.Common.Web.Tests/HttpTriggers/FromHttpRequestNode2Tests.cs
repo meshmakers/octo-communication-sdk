@@ -114,6 +114,110 @@ public class FromHttpRequestNode2Tests
     }
 
     [Fact]
+    public async Task ConcurrencySetting_ARunIsActive_AnswersConflictWithTheActiveRunAndRunsNothing()
+    {
+        await using var host = await WaitingHttpHost.StartAsync(Definition("Reject"));
+        var first = host.CallAsync();
+        await host.UntilRunsAsync(1);
+
+        var (status, body) = await host.CallAsync();
+
+        Assert.Equal(StatusCodes.Status409Conflict, status);
+        Assert.Equal(PipelineRunRefusedException.ActiveErrorCode, body["errorCode"]!.GetValue<string>());
+        Assert.Equal(host.Runs[0].ExecutionId.ToString(), body["activeExecutionId"]!.GetValue<string>());
+        Assert.StartsWith(PipelineRunRefusedException.ActiveErrorCode + ": ", body["errorMessage"]!.GetValue<string>());
+        Assert.Single(host.Runs);
+        host.Runs[0].End.SetResult();
+        Assert.Equal(StatusCodes.Status200OK, (await first).Status);
+    }
+
+    [Fact]
+    public async Task WithoutTheConcurrencySetting_RequestsRunInParallel()
+    {
+        await using var host = await WaitingHttpHost.StartAsync(Definition(null));
+        var calls = new[] { host.CallAsync(), host.CallAsync() };
+
+        await host.UntilRunsAsync(2);
+
+        host.Runs.ForEach(r => r.End.SetResult());
+        Assert.All(await Task.WhenAll(calls), c => Assert.Equal(StatusCodes.Status200OK, c.Status));
+    }
+
+    [Fact]
+    public async Task CallWaits_PipelineIsDeployedAgain_RunsWithTheNewDefinitionAfterTheOldRun()
+    {
+        await using var host = await WaitingHttpHost.StartAsync(Definition("Wait"));
+        var active = host.CallAsync();
+        await host.UntilRunsAsync(1);
+        var waiting = host.CallAsync();
+        await Task.Delay(300, TestContext.Current.CancellationToken);
+
+        await host.DeployAsync(Definition("Wait"));
+        await Task.Delay(300, TestContext.Current.CancellationToken);
+        Assert.Single(host.Runs);
+
+        host.Runs[0].End.SetResult();
+        await host.UntilRunsAsync(2);
+        Assert.Equal((1, 2), (host.Runs[0].Revision, host.Runs[1].Revision));
+        host.Runs[1].End.SetResult();
+        Assert.Equal(StatusCodes.Status200OK, (await waiting).Status);
+        await active;
+    }
+
+    [Theory]
+    [InlineData("path: /other")]
+    [InlineData("path: /webhook\n    requiredRoles: [Billing]")]
+    [InlineData("path: /webhook\n    allowAnonymous: true")]
+    public async Task CallWaits_RouteOrItsAccessChanges_IsAnsweredAndDoesNotRun(string route)
+    {
+        await using var host = await WaitingHttpHost.StartAsync(Definition("Wait"));
+        var active = host.CallAsync();
+        await host.UntilRunsAsync(1);
+        var waiting = host.CallAsync();
+        await Task.Delay(300, TestContext.Current.CancellationToken);
+
+        await host.DeployAsync(Definition("Wait", route));
+
+        var (status, body) = await waiting;
+        Assert.Equal(StatusCodes.Status409Conflict, status);
+        Assert.Equal(PipelineRunRefusedException.TriggerGoneErrorCode, body["errorCode"]!.GetValue<string>());
+        host.Runs[0].End.SetResult();
+        await active;
+        Assert.Single(host.Runs);
+    }
+
+    [Fact]
+    public async Task CallWaits_CallerGoesAway_LeavesTheLine()
+    {
+        await using var host = await WaitingHttpHost.StartAsync(Definition("Wait"));
+        var active = host.CallAsync();
+        await host.UntilRunsAsync(1);
+        using var gone = new CancellationTokenSource();
+        var waiting = host.CallAsAsync(gone);
+        await Task.Delay(300, TestContext.Current.CancellationToken);
+
+        await gone.CancelAsync();
+
+        await waiting.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        host.Runs[0].End.SetResult();
+        await active;
+        await Task.Delay(300, TestContext.Current.CancellationToken);
+        Assert.Single(host.Runs);
+    }
+
+    private static string Definition(string? whenBusy, string route = "path: /webhook")
+    {
+        return $"""
+                triggers:
+                  - type: FromHttpRequest@2
+                    method: Post
+                    {route}
+                    {(whenBusy == null ? "" : $"concurrency: {{ whenBusy: {whenBusy} }}")}
+                transformations: []
+                """;
+    }
+
+    [Fact]
     public void AddHttpRequestTrigger_RegistersTheEdgeDefaults()
     {
         var services = new ServiceCollection();

@@ -64,10 +64,11 @@ internal sealed class PipelineRunGuard(ILogger<PipelineRunGuard> logger, TimePro
             _waiting.Add(waiter);
         }
 
+        var remaining = request.Policy.MaxWait - request.Waited;
         try
         {
-            return await waiter.Granted.Task
-                .WaitAsync(request.Policy.MaxWait, _timeProvider, cancellationToken).ConfigureAwait(false);
+            return await waiter.Granted.Task.WaitAsync(remaining > TimeSpan.Zero ? remaining : TimeSpan.Zero,
+                _timeProvider, cancellationToken).ConfigureAwait(false);
         }
         catch (Exception e) when (e is TimeoutException or OperationCanceledException)
         {

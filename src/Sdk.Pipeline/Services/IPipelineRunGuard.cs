@@ -93,6 +93,12 @@ public sealed record PipelineRunRequest(
     public RtEntityId? CallingPipeline { get; init; }
 
     /// <summary>
+    ///     How long the start has waited already, under earlier settings of its trigger. Counts towards
+    ///     <see cref="PipelineRunPolicy.MaxWait" />.
+    /// </summary>
+    public TimeSpan Waited { get; init; }
+
+    /// <summary>
     ///     Starts the follow-up run of <see cref="PipelineRunMode.Coalesce" /> and owns the slot it gets.
     /// </summary>
     public Func<IPipelineRunSlot, Task>? FollowUp { get; init; }

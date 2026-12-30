@@ -72,13 +72,29 @@ A start that does not become a run throws `PipelineRunRefusedException`. Its mes
 | `PIPELINE_RUN_ACTIVE` | `Reject`, and a run is active or waiting; names the active run and since when |
 | `PIPELINE_RUN_WAIT_TIMEOUT` | `maxWait` is over |
 | `PIPELINE_RUN_NESTED` | it would wait for a run that waits for it |
-| `PIPELINE_RUN_WAIT_CANCELLED` | the wait was ended by a new deployment or the stop of the adapter; nothing ran, start again |
+| `PIPELINE_RUN_WAIT_CANCELLED` | the wait was ended by a new deployment, the stop of the adapter or a caller who has gone; nothing ran, start again |
+| `PIPELINE_RUN_TRIGGER_GONE` | while the start waited, the pipeline was deployed again without its trigger, or removed; nothing ran |
 
 A trigger that answers its caller sets `ExecutePipelineOptions.RefusalIsAnswered`. Otherwise the refused start is reported
 as a failed execution, so that it is visible. A bus trigger answers a refusal and **returns**: the event hub retries every
 exception after 1, 5 and 15 seconds, and the refused run would start after all.
 
+**HTTP triggers** answer every refusal with 409 and the fields `errorMessage`, `errorCode` and `activeExecutionId` (null
+when no active run is in the way). Any other failure stays a 500. A caller who disconnects leaves the line
+(`TriggerCallerContext.RequestAborted`); a run that has begun goes on.
+
 ## Waiting starts and a new deployment
+
+**HTTP requests keep their place.** The trigger sets `ExecutePipelineOptions.IsSameTrigger`; the starter then follows the
+pipeline across deployments, compares the new definition as soon as it is registered and again before the run starts:
+
+- The trigger is there with the same settings: the start keeps its place and runs with the new definition.
+- Its `concurrency` changed: the start waits again under the new settings, behind the starts that wait there already.
+- The trigger is gone, or the pipeline is not registered within 10 seconds: `PIPELINE_RUN_TRIGGER_GONE`. For
+  `FromHttpRequest@2` other access rules (`allowAnonymous`, `requiredRoles`) count as another trigger, because the waiting
+  caller was let in by the old ones.
+
+`maxWait` counts from the first wait; a deployment does not start it again. The other triggers end their waiting starts:
 
 A bus trigger passes a token in `ExecutePipelineOptions.StartCancellation` and cancels it in `StopAsync`, after it has begun
 to stop its endpoints. Otherwise the stop would wait up to 30 seconds for the waiting start. A run that has begun is not
