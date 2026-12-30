@@ -112,23 +112,17 @@ public sealed class PipelineEventRedeliveryTests(RabbitMqFixture broker, ITestOu
     }
 
     [Fact]
-    public async Task Redeploy_RunOutlivesTheStop_FinishedEventIsDeliveredAgainWhenTheProcessEnds()
+    public async Task Redeploy_RunOutlivesTheStop_EventIsAcknowledgedOnceWhenTheRunEnds()
     {
-        using var proxy = new CuttableTcpProxy(broker.Host, broker.Port);
-        var adapter = await StartAdapterAsync("127.0.0.1", proxy.Port);
+        await using var adapter = await StartAdapterAsync(broker.Host, broker.Port);
         await RedeployWhileProcessingAsync(adapter, TimeSpan.FromSeconds(45));
+        // The stop has given up on the run, which goes on beside the new endpoint. The guard keeps the runs apart.
+        Assert.True(Count("old A done") == 0, TraceText);
+
         await RunNewEndpointAsync(adapter);
 
-        // The run has ended, but the endpoint that could acknowledge its event is gone.
-        Assert.True(Count("old A done") == 1 && Count("new A") == 0, TraceText);
-        Assert.Equal((0, 1), Assert.Single(await broker.GetQueuesAsync(_prefix)).Value);
-
-        Trace("process ends");
-        proxy.Cut();
-        await using var next = await StartAdapterAsync(broker.Host, broker.Port);
-        await RunNewEndpointAsync(next);
-
-        Assert.True(Count("new A") == 1, TraceText);
+        Assert.True(Count("old A done") == 1 && Count("new A") == 0 && Count("new B") == 1, TraceText);
+        Assert.Equal((0, 0), Assert.Single(await broker.GetQueuesAsync(_prefix)).Value);
     }
 
     /// <summary>Two events; the first one is processed for <paramref name="run" /> while the pipeline is redeployed.</summary>
