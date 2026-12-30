@@ -121,6 +121,20 @@ public class PipelineRunRefusedException : PipelineExecutionException
             null);
     }
 
+    internal static PipelineRunRefusedException NotRegisteredAgain(PipelineRunRequest request)
+    {
+        return new PipelineRunRefusedException(PipelineRunRefusal.TriggerGone, TriggerGoneErrorCode,
+            $"{Pipeline(request)} was not started: while the start waited, the pipeline was removed, or its new deployment failed. Nothing was executed",
+            null);
+    }
+
+    internal static PipelineRunRefusedException WaitTimeoutDuringUpdate(PipelineRunRequest request)
+    {
+        return new PipelineRunRefusedException(PipelineRunRefusal.WaitTimeout, WaitTimeoutErrorCode,
+            $"{Pipeline(request)} was not started within its longest wait of {request.Policy.MaxWait:c}, its new deployment has not ended yet",
+            null);
+    }
+
     private static string Pipeline(PipelineRunRequest request)
     {
         return $"[{request.TenantId}] Pipeline '{request.PipelineRtEntityId}'";

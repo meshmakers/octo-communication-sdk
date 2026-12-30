@@ -725,6 +725,51 @@ public class PipelineRegistryServiceTests
         Assert.Equal(valid.PipelineRtEntityId, Assert.Single(registrations).PipelineRtEntityId);
     }
 
+    [Fact]
+    public async Task UpdatePipelinesAsync_SeveralPipelines_IsUpdatingUntilTheLastOneIsBack()
+    {
+        // AB#11359: a waiting start asks for this to tell a pipeline that comes back from one that is gone.
+        var tenantId = _faker.Random.Guid().ToString();
+        PipelineConfigurationDto[] old = [CreateTestPipelineConfiguration("old"), CreateTestPipelineConfiguration("old")];
+        var changed = old.Select(c => new PipelineConfigurationDto(c.DataFlowRtId, c.PipelineRtEntityId,
+            c.IsDebuggingEnabled, "new", new List<ConfigurationDto>())).ToList();
+        A.CallTo(() => _configurationSerializer.DeserializeAsync(A<string>._)).Returns(CreateTestNodeDefinitionRoot());
+        var triggerNode = SetupTriggerNodeMocks();
+        Assert.True(await _service.RegisterPipelinesAsync(tenantId, old, []));
+        Assert.False(_service.IsUpdating);
+        var stopEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseStop = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        A.CallTo(() => triggerNode.StopAsync(A<ITriggerContext>._)).ReturnsLazily(_ =>
+        {
+            stopEntered.TrySetResult();
+            return releaseStop.Task;
+        });
+
+        var update = _service.UpdatePipelinesAsync(tenantId, changed, []);
+        await stopEntered.Task.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
+        Assert.True(_service.IsUpdating);
+        Assert.Contains(old, c => !_service.IsRegistered(tenantId, c.PipelineRtEntityId));
+
+        releaseStop.SetResult();
+        Assert.True(await update);
+        Assert.False(_service.IsUpdating);
+        Assert.All(old, c => Assert.True(_service.IsRegistered(tenantId, c.PipelineRtEntityId)));
+    }
+
+    [Fact]
+    public void BeginUpdate_IsUpdatingUntilTheLastAnnouncementEnds()
+    {
+        var first = _service.BeginUpdate();
+        var second = _service.BeginUpdate();
+
+        first.Dispose();
+        first.Dispose();
+        Assert.True(_service.IsUpdating);
+
+        second.Dispose();
+        Assert.False(_service.IsUpdating);
+    }
+
     private sealed class ManualTimeProvider(DateTimeOffset now) : TimeProvider
     {
         public DateTimeOffset Now { get; set; } = now;

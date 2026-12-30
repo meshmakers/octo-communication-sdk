@@ -675,6 +675,46 @@ public class AdapterExecutionServiceTests
         releaseShutdown.SetResult();
     }
 
+    /// <summary>
+    /// AB#11359: between the shutdown and the new registration all pipelines are missing. The update is announced for that
+    /// time, so that starts that wait for their turn keep their place.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task PreUpdateTenantAsync_AnnouncesTheUpdateUntilTheRestartIsThrough(bool everyStartFails)
+    {
+        _service.TenantUpdateBaseDelay = TimeSpan.FromMilliseconds(10);
+        if (everyStartFails)
+        {
+            A.CallTo(() => _hubClient.StartAsync(A<Func<bool, Task>>._, A<CancellationToken>._))
+                .Throws(new InvalidOperationException("no hub"));
+        }
+
+        var update = A.Fake<IDisposable>();
+        var ended = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        A.CallTo(() => _pipelineRegistryService.BeginUpdate()).Returns(update);
+        A.CallTo(() => update.Dispose()).Invokes(() => ended.TrySetResult());
+        var shutdownEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseShutdown = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        A.CallTo(() => _adapterService.ShutdownAsync(A<AdapterShutdown>._, A<CancellationToken>._))
+            .ReturnsLazily(async () =>
+            {
+                shutdownEntered.TrySetResult();
+                await releaseShutdown.Task;
+            });
+
+        await _service.PreUpdateTenantAsync("testTenant");
+        await shutdownEntered.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+
+        A.CallTo(() => _pipelineRegistryService.BeginUpdate()).MustHaveHappenedOnceExactly();
+        Assert.False(ended.Task.IsCompleted);
+        releaseShutdown.SetResult();
+        await ended.Task.WaitAsync(TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken);
+        A.CallTo(() => _hubClient.StartAsync(A<Func<bool, Task>>._, A<CancellationToken>._))
+            .MustHaveHappened(everyStartFails ? 3 : 1, Times.Exactly);
+    }
+
     private System.Threading.SemaphoreSlim GetConfigurationUpdateLock()
     {
         var field = typeof(AdapterExecutionService).GetField("_configurationUpdateLock",

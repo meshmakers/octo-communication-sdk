@@ -84,4 +84,17 @@ public interface IPipelineRegistryService
     /// <returns>True if all pipeline registrations succeeded</returns>
     Task<bool> UpdatePipelinesAsync(string tenantId, ICollection<PipelineConfigurationDto> pipelineConfigurations,
         List<DeploymentUpdateErrorMessageDto> deploymentErrorMessages);
+
+    /// <summary>
+    /// True while pipelines are registered, updated or removed, or while an update is announced with
+    /// <see cref="BeginUpdate" />. A pipeline that is missing then may still come back.
+    /// </summary>
+    bool IsUpdating { get; }
+
+    /// <summary>
+    /// Announces an update that takes more than one call, for example a restart of the adapter inside its process: all
+    /// pipelines are removed first and registered again later.
+    /// </summary>
+    /// <returns>Ends the announcement when disposed</returns>
+    IDisposable BeginUpdate();
 }

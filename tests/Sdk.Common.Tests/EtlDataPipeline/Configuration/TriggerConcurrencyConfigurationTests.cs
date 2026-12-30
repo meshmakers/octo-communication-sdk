@@ -92,6 +92,57 @@ public class TriggerConcurrencyConfigurationTests
         Assert.Equal(PipelineRunMode.Wait, _resolver.Resolve(trigger).Mode);
     }
 
+    [Theory]
+    [InlineData(PipelineRunBusyBehavior.Reject)]
+    [InlineData(PipelineRunBusyBehavior.Wait)]
+    [InlineData(PipelineRunBusyBehavior.Coalesce)]
+    public void TriggerThatDoesNotSupportTheSetting_IsRefusedWithACodeAndItsName(PipelineRunBusyBehavior whenBusy)
+    {
+        var error = Assert.Throws<PipelineExecutionException>(() =>
+            Resolve<UnsupportedTrigger>(new TriggerConcurrencyConfiguration { WhenBusy = whenBusy }));
+
+        Assert.StartsWith(PipelineRunPolicyResolver.NotSupportedErrorCode, error.Message);
+        Assert.Contains("TestUnsupported@1", error.Message);
+        Assert.Contains("the test says so", error.Message);
+        Assert.Equal(PipelineRunPolicy.Parallel, _resolver.Resolve(new UnsupportedTrigger()));
+    }
+
+    /// <summary>
+    ///     The controller masks each line of the definition that a deployment error repeats.
+    /// </summary>
+    [Fact]
+    public void Error_RepeatsNoLineOfTheDefinition()
+    {
+        string[] lines = ["whenBusy: Coalesce", "whenBusy: Reject", "whenBusy: Wait", "allowConcurrentExecution: true", "maxWait: 00:00:05"];
+        Func<PipelineRunPolicy>[] refused =
+        [
+            () => Resolve<FromPipelineDataEventNodeConfiguration>(new TriggerConcurrencyConfiguration
+                { WhenBusy = PipelineRunBusyBehavior.Coalesce }),
+            () => Resolve<FromPipelineDataEventNodeConfiguration>(new TriggerConcurrencyConfiguration
+                { WhenBusy = PipelineRunBusyBehavior.Reject, MaxWait = TimeSpan.FromSeconds(5) }),
+            () => _resolver.Resolve(new ScheduledTrigger
+            {
+                AllowConcurrentExecution = true,
+                Concurrency = new TriggerConcurrencyConfiguration { WhenBusy = PipelineRunBusyBehavior.Wait }
+            })
+        ];
+
+        Assert.All(refused, resolve =>
+        {
+            var error = Assert.Throws<PipelineExecutionException>(() => resolve());
+            Assert.All(lines, line => Assert.DoesNotContain(line, error.Message));
+        });
+    }
+
+    [Fact]
+    public async Task Yaml_NothingBelowTheSetting_CountsAsNotSet()
+    {
+        Assert.Equal(PipelineRunPolicy.Parallel, await ResolveYamlAsync("""
+            type: FromPipelineDataEvent@1
+                concurrency:
+            """));
+    }
+
     [Fact]
     public void Coalesce_OnlyOnAScheduledTrigger()
     {
@@ -120,7 +171,7 @@ public class TriggerConcurrencyConfigurationTests
         var error = Assert.Throws<PipelineExecutionException>(() => Resolve<ScheduledTrigger>(
             new TriggerConcurrencyConfiguration { WhenBusy = whenBusy, MaxWait = TimeSpan.FromSeconds(5) }));
 
-        Assert.Contains("whenBusy: Wait", error.Message);
+        Assert.Contains("'Wait' as 'concurrency.whenBusy'", error.Message);
     }
 
     [Fact]
@@ -182,6 +233,10 @@ public class TriggerConcurrencyConfigurationTests
             .DeserializeAsync($"triggers:\n  - {trigger.ReplaceLineEndings("\n")}\ntransformations: []\n");
         return _resolver.Resolve(Assert.Single(root.Triggers!));
     }
+
+    [NodeName("TestUnsupported", 1)]
+    [NodeConcurrencyNotSupported("the test says so")]
+    private sealed record UnsupportedTrigger : TriggerNodeConfiguration;
 
     [NodeName("TestSchedule", 1)]
     [NodeRunStartKind(PipelineRunStartKind.Scheduled)]

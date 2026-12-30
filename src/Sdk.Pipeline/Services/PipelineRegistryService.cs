@@ -50,6 +50,31 @@ public sealed class PipelineRegistryService(
     /// </summary>
     internal TimeSpan RegistryLockTimeout { get; set; } = TimeSpan.FromMinutes(3);
 
+    private int _announcedUpdates;
+
+    /// <inheritdoc />
+    public bool IsUpdating => Volatile.Read(ref _announcedUpdates) > 0 || _registryLock.CurrentCount == 0;
+
+    /// <inheritdoc />
+    public IDisposable BeginUpdate()
+    {
+        Interlocked.Increment(ref _announcedUpdates);
+        return new AnnouncedUpdate(this);
+    }
+
+    private sealed class AnnouncedUpdate(PipelineRegistryService registry) : IDisposable
+    {
+        private int _isEnded;
+
+        public void Dispose()
+        {
+            if (Interlocked.Exchange(ref _isEnded, 1) == 0)
+            {
+                Interlocked.Decrement(ref registry._announcedUpdates);
+            }
+        }
+    }
+
     private async Task AcquireRegistryLockAsync(string operation)
     {
         if (!await _registryLock.WaitAsync(RegistryLockTimeout))

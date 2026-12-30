@@ -27,11 +27,16 @@ waited has to read what the run before it wrote, so read after the start, not fr
 deployment error:
 
 - `whenBusy` is missing (the error names the three values), or `group` is an empty text. Leave `group` out to cover the
-  pipeline itself; YAML reads a `group:` without a value as left out.
+  pipeline itself; YAML reads a `group:` without a value as left out. The same holds for `concurrency:` with nothing below
+  it: the trigger then has no setting, the deployment succeeds without a warning, and runs overlap.
 - `maxWait` without `Wait`, zero, negative or above the upper bound. Default and upper bound: HTTP request 30 s and 30 s,
   manual run 20 s and 20 s, every other trigger 10 min and 20 min.
 - `Coalesce` on a trigger that is not scheduled: the input of a start would be lost.
 - `concurrency` together with `allowConcurrentExecution: true` (`IAllowConcurrentExecutionConfiguration`).
+- `concurrency` on a trigger that cannot deal with a refused start yet (`[NodeConcurrencyNotSupported("reason")]` on its
+  configuration record). The error starts with `PIPELINE_CONCURRENCY_NOT_SUPPORTED` and names the trigger. These are
+  `FromEmail@1`, `FromMicrosoftGraphEmail@1` and `FromSendNotification@1` of octo-mesh-adapter: a mail could end in the
+  failure folder without a run or be imported twice, and a refused notification run could start later after all.
 
 A trigger declares with `[NodeRunStartKind(...)]` on its configuration record how its runs come about; without the
 attribute it is `Event`. The rule of a trigger without the setting comes from `IPipelineRunDefaultPolicy`, the one place to
@@ -53,8 +58,9 @@ Group names are trimmed and compared without regard to case. Tenants never affec
   until the next tick; a new deployment does not. When its turn comes, the noted run follows the new definition like a
   waiting start (below); it is reported as a failed execution when its trigger is gone.
 - **Nested runs**: a start whose caller waits for the result (`ToPipelineDataEvent@1` with `awaitResult`) and which would
-  have to wait for that caller is refused at once. A cycle over several pipelines or over HTTP is not recognised; the
-  longest wait ends it.
+  have to wait for that caller is refused at once. A cycle over several pipelines or over HTTP is not recognised: when A
+  (group g) awaits B (no setting) and B awaits C (group g), C waits for A and A for C, and the group is blocked until the
+  longest wait of C is over.
 - Dry runs neither wait nor keep others waiting.
 
 Limits: the guard lives in the adapter process. Several replicas of one adapter and different adapters do not share it, a
@@ -91,9 +97,13 @@ pipeline across deployments, compares the new definition as soon as it is regist
 
 - The trigger is there with the same settings: the start keeps its place and runs with the new definition.
 - Its `concurrency` changed: the start waits again under the new settings, behind the starts that wait there already.
-- The trigger is gone, or the pipeline is not registered within 10 seconds: `PIPELINE_RUN_TRIGGER_GONE`. For
-  `FromHttpRequest@2` other access rules (`allowAnonymous`, `requiredRoles`) count as another trigger, because the waiting
-  caller was let in by the old ones.
+- The trigger is gone, or the pipeline is not registered 10 seconds after the update of the registry has ended:
+  `PIPELINE_RUN_TRIGGER_GONE`. The update itself does not count, however long it takes to stop the old triggers of all
+  changed pipelines (`IPipelineRegistryService.IsUpdating`). A restart of the adapter inside its process (tenant update)
+  counts as one update until the pipelines are registered again (`BeginUpdate`). `maxWait` ends the wait also during an
+  update; a noted follow-up run waits at most 20 minutes for it.
+- For `FromHttpRequest@2` other access rules (`allowAnonymous`, `requiredRoles`) count as another trigger, because the
+  waiting caller was let in by the old ones.
 
 `maxWait` counts from the first wait; a deployment does not start it again.
 
@@ -106,7 +116,9 @@ then: if the process ends hard before its run, it is lost until the next one. Wh
 tick goes back to its queue; after the restart it waits anew. The adapter does not know whether the schedule is still
 enabled: a tick that fired before its trigger was disabled runs, as one that is still in the queue does.
 
-The other triggers end their waiting starts:
+The other triggers end their waiting starts. A trigger that sets neither `IsSameTrigger` nor `StartCancellation`, for
+example `FromPolling@1`, needs nothing for that: the starter ends the wait when the triggers of the pipeline stop, and
+reports a failed execution with `PIPELINE_RUN_WAIT_CANCELLED`.
 
 A bus trigger passes a token in `ExecutePipelineOptions.StartCancellation` and cancels it in `StopAsync`, after it has begun
 to stop its endpoints. Otherwise the stop would wait up to 30 seconds for the waiting start. A run that has begun is not

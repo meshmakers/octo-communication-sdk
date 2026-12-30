@@ -34,6 +34,11 @@ internal sealed class OptInPipelineRunDefaultPolicy : IPipelineRunDefaultPolicy
 public sealed class PipelineRunPolicyResolver(IPipelineRunDefaultPolicy defaultPolicy)
 {
     /// <summary>
+    ///     The message of the deployment error starts with this code when the trigger does not support the setting.
+    /// </summary>
+    public const string NotSupportedErrorCode = "PIPELINE_CONCURRENCY_NOT_SUPPORTED";
+
+    /// <summary>
     ///     Default and upper bound of the longest wait. HTTP: an ingress ends a request after 60 seconds. Manual: the
     ///     controller waits 30 seconds for the answer. Everything else: wait and run together have to stay below the 30
     ///     minutes after which the broker takes an unacknowledged event back.
@@ -61,10 +66,16 @@ public sealed class PipelineRunPolicyResolver(IPipelineRunDefaultPolicy defaultP
             return defaultPolicy.GetPolicy(trigger);
         }
 
+        if (trigger.GetType().GetCustomAttribute<NodeConcurrencyNotSupportedAttribute>() is { } notSupported)
+        {
+            throw new PipelineExecutionException(
+                $"{NotSupportedErrorCode}: Trigger '{GetName(trigger)}' does not support 'concurrency' yet, {notSupported.Reason}. Remove the setting.");
+        }
+
         var kind = trigger.GetType().GetCustomAttribute<NodeRunStartKindAttribute>()?.Kind ?? PipelineRunStartKind.Event;
         if (trigger is IAllowConcurrentExecutionConfiguration { AllowConcurrentExecution: true })
         {
-            throw Invalid(trigger, "'concurrency' and 'allowConcurrentExecution: true' contradict each other, remove one of them");
+            throw Invalid(trigger, "'concurrency' and 'allowConcurrentExecution' contradict each other, remove one of them");
         }
 
         if (concurrency.Group != null && string.IsNullOrWhiteSpace(concurrency.Group))
@@ -83,7 +94,7 @@ public sealed class PipelineRunPolicyResolver(IPipelineRunDefaultPolicy defaultP
         if (mode == PipelineRunMode.Coalesce && kind != PipelineRunStartKind.Scheduled)
         {
             throw Invalid(trigger,
-                "'concurrency.whenBusy: Coalesce' is only possible on a scheduled trigger, because the input of a start would be lost; use Wait or Reject");
+                "'Coalesce' as 'concurrency.whenBusy' is only possible on a scheduled trigger, because the input of a start would be lost; use Wait or Reject");
         }
 
         return new PipelineRunPolicy(mode, concurrency.Group?.Trim(), GetMaxWait(trigger, concurrency, mode, kind));
@@ -96,7 +107,7 @@ public sealed class PipelineRunPolicyResolver(IPipelineRunDefaultPolicy defaultP
         {
             return concurrency.MaxWait == null
                 ? TimeSpan.Zero
-                : throw Invalid(trigger, "'concurrency.maxWait' is only possible with 'whenBusy: Wait'");
+                : throw Invalid(trigger, "'concurrency.maxWait' is only possible with 'Wait' as 'concurrency.whenBusy'");
         }
 
         var (defaultWait, maximum) = GetWaitBounds(kind);
@@ -110,10 +121,16 @@ public sealed class PipelineRunPolicyResolver(IPipelineRunDefaultPolicy defaultP
         return maxWait;
     }
 
+    // The controller masks every line of the pipeline definition that a message repeats: do not write a setting as
+    // 'key: value', or the word that helps the author is gone.
     private static PipelineExecutionException Invalid(ITriggerNodeConfiguration trigger, string reason)
     {
+        return new PipelineExecutionException($"Trigger '{GetName(trigger)}': {reason}.");
+    }
+
+    private static string GetName(ITriggerNodeConfiguration trigger)
+    {
         var name = trigger.GetType().GetCustomAttribute<NodeNameAttribute>();
-        return new PipelineExecutionException(
-            $"Trigger '{(name == null ? trigger.GetType().Name : $"{name.Name}@{name.Version}")}': {reason}.");
+        return name == null ? trigger.GetType().Name : $"{name.Name}@{name.Version}";
     }
 }

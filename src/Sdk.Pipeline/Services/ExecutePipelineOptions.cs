@@ -103,7 +103,9 @@ public class ExecutePipelineOptions(DateTime transactionStartedDateTime)
     /// <summary>
     /// Ends the wait of a start that waits for its turn, see <see cref="IPipelineRunGuard" />. The start is then refused
     /// with <see cref="PipelineRunRefusal.WaitCancelled" /> and the trigger that set the token deals with it. A run that
-    /// has started is not affected, and neither is a start without the <c>concurrency</c> setting.
+    /// has started is not affected, and neither is a start without the <c>concurrency</c> setting. A trigger that sets
+    /// neither this token nor <see cref="IsSameTrigger" /> does not care for its waiting starts: they end when its pipeline
+    /// is deployed again, and are reported as failed executions.
     /// </summary>
     public CancellationToken StartCancellation { get; set; }
 
