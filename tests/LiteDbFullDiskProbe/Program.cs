@@ -132,7 +132,6 @@ void FirstStartOfBuffer(int freePages)
     }
 
     Check(freePages > 0 || stored.Count == 0, "a first start on a full disk stores nothing");
-    RunFinalizers();
     storage.Free();
     Check(OnThread(() => (buffer ??= OpenBuffer()).AddDataPoint(key, Point("after"))) > 0,
         $"write with space again after a first start with {freePages} pages");
@@ -144,6 +143,7 @@ void FirstStartOfBuffer(int freePages)
     Check(!stored.Except(OnThread(() => Flush(reopened, false))).Any(),
         $"nothing is lost with {freePages} pages after the buffer was opened again");
     reopened.Dispose();
+    RunFinalizers();
 }
 
 void FirstStartOfStore(int freePages)
@@ -154,11 +154,14 @@ void FirstStartOfStore(int freePages)
     var stored = new List<string>();
     for (var i = 0; i < 12; i++)
     {
-        Put(i + new string('x', i % 3 == 0 ? 30_000 : 200));
+        if (Put(i + new string('x', i % 3 == 0 ? 30_000 : 200)) != null)
+        {
+            // An open handle would keep LiteDB from opening the file again until the garbage collector closes it.
+            Check(storage.OpenFiles() is [], $"write {i} with {freePages} pages left {string.Join(", ", storage.OpenFiles())} open");
+        }
     }
 
     Check(freePages > 0 || stored.Count == 0, "a first start on a full disk stores nothing");
-    RunFinalizers();
     storage.Free();
     Check(Put("after") == null, $"write with space again after a first start with {freePages} pages");
     Check(!stored.Except(Read()).Any(), $"nothing is lost with {freePages} pages");
@@ -167,6 +170,7 @@ void FirstStartOfStore(int freePages)
     store = storage.OpenStore();
     Check(!stored.Except(Read()).Any(), $"nothing is lost with {freePages} pages after the store was opened again");
     store.Dispose();
+    RunFinalizers();
 
     Exception? Put(string text) => OnThread(() => Record(() =>
     {
