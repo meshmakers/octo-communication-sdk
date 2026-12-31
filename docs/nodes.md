@@ -403,9 +403,11 @@ hosts see only `IDurableEntryStore` (`Put`, `PutMany`, `TryGet`, `Read`, `Confir
   and then cannot open the file again when the full disk has cut off its last page. `LeftFileHandles` then forces one
   garbage collection, which closes the handle, and the file is opened again at once. That stops the process for a
   moment, so it happens only for a file that failed before, at most once per 10 seconds for all local databases of the
-  process, with a warning in the log. A write therefore works at the latest about 10 seconds after the disk has space
-  again; calls in between fail at once. When the file stays in use after 6 such attempts, another process holds it: it
-  is still tried every 10 seconds, without a garbage collection.
+  process, with a warning in the log. A write therefore usually works at the latest about 10 seconds after the disk has
+  space again. When several databases failed, one can have to wait for a second round, about 20 seconds. Calls in
+  between fail at once. When the file stays in use after 6 such attempts, another process holds it: it is still tried
+  every 10 seconds, without a garbage collection. A file that is in use without an earlier failure is not affected: the
+  call fails, no garbage collection is forced, and the next call tries again at once.
 - **Nothing is deleted before it is confirmed**: reading (`GetDurableEntry@1`, `ReadDurableEntries@1`) never removes
   an entry; only `ConfirmDurableEntry@1` deletes one.
 - **One LiteDB version**: every package of this repository that uses LiteDB references `$(OctoLiteDbVersion)` from

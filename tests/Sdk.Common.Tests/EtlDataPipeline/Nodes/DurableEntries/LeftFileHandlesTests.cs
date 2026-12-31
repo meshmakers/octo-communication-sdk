@@ -39,19 +39,38 @@ public sealed class LeftFileHandlesTests : IDisposable
     [Fact]
     public void FailedFirstOpen_IsRememberedForTheNextInstanceOfTheFile()
     {
-        var left = Hold("a.db");
-        _onCollect = left.Dispose;
-        using (var first = Open("a.db"))
+        var path = Path.Combine(_folder.FullName, "a.db");
+        using (var first = new ReopeningLiteDatabase(() => throw new IOException("No space left on device"),
+                   fileName: path, leftFileHandles: _leftHandles))
         {
-            Assert.True(LeftFileHandles.IsInUse(Record.Exception(first.Open)));
+            Assert.Throws<IOException>(first.Open);
         }
 
-        Assert.Equal(0, _leftHandles.Collections);
+        var left = Hold("a.db");
+        _onCollect = left.Dispose;
 
         using var second = Open("a.db");
         second.Open();
 
         Assert.Equal(1, _leftHandles.Collections);
+    }
+
+    [Fact]
+    public void HealthyFileHeldBySomebodyElse_NeverCollects_AndOpensAsSoonAsItIsFree()
+    {
+        using var database = Open("a.db");
+        var other = Hold("a.db");
+
+        for (var i = 1; i <= 20; i++)
+        {
+            Assert.True(LeftFileHandles.IsInUse(Record.Exception(database.Open)));
+            Assert.Equal(i, _opened);
+        }
+
+        other.Dispose();
+        database.Open();
+
+        Assert.Equal(0, _leftHandles.Collections);
     }
 
     [Fact]

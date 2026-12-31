@@ -74,7 +74,8 @@ internal sealed class LeftFileHandles(TimeProvider timeProvider, Action? collect
     }
 
     /// <summary>
-    ///     A write to the file or its opening failed, so a handle can be left.
+    ///     A write to the file or its opening failed, so a handle can be left. A file that is only in use, without an
+    ///     earlier failure, is not remembered: somebody else has it open, and the next call simply tries again.
     /// </summary>
     public void Failed(string fileName, bool isInUse)
     {
@@ -82,6 +83,11 @@ internal sealed class LeftFileHandles(TimeProvider timeProvider, Action? collect
         {
             if (!_failedFiles.TryGetValue(fileName, out var file))
             {
+                if (isInUse)
+                {
+                    return;
+                }
+
                 _failedFiles[fileName] = file = new FailedFile();
             }
 
