@@ -123,7 +123,9 @@ definition; the other way round it met no pipeline and was lost. For every trigg
   in the queue wait there for the next deployment, also when the pipeline was removed for good.
 - **HTTP request**: the route is gone as soon as its trigger stops, so a request gets a 404 until the new route is there. A
   request that was let in before runs. Only one that reaches its start after the pipeline has left the registry gets a 500.
-- **Manual run and awaited command**: what the endpoint has accepted runs, and its caller gets the real answer.
+- **Manual run and awaited command**: what the endpoint has accepted runs, and its caller normally gets the real answer.
+  Under redeploys without a pause a caller can run into its own timeout (30 seconds) all the same, also when the pipeline
+  ran.
 - **Cron tick**: an accepted tick runs, one at a time as always.
 - **A trigger that fails to stop or needs longer than 30 seconds**: the pipeline leaves the registry all the same and the
   deployment goes on. A run that has begun goes on with its old definition. An event that such an endpoint takes later runs
