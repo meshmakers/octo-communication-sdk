@@ -240,7 +240,7 @@ public sealed class PipelineRegistryService(
         var pipelineRegistration = new PipelineRegistration(tenantId, pipelineConfiguration.DataFlowRtId,
             pipelineConfiguration.PipelineRtEntityId,
             pipelineConfiguration.IsDebuggingEnabled, configurationRoot, globalConfiguration,
-            new Dictionary<string, object?>());
+            new Dictionary<string, object?>()) { TimeProvider = GetTimeProvider() };
 
         // Before its triggers start: an event that waited in the queue arrives as soon as its trigger listens (AB#11890).
         _pipelineRegistrationsById[byIdKey] = pipelineRegistration;
@@ -662,7 +662,12 @@ public sealed class PipelineRegistryService(
 
     private DateTimeOffset GetUtcNow()
     {
-        return (serviceProvider.GetService(typeof(TimeProvider)) as TimeProvider ?? TimeProvider.System).GetUtcNow();
+        return GetTimeProvider().GetUtcNow();
+    }
+
+    private TimeProvider GetTimeProvider()
+    {
+        return serviceProvider.GetService(typeof(TimeProvider)) as TimeProvider ?? TimeProvider.System;
     }
 
     private void MarkChanged()

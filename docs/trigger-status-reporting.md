@@ -50,6 +50,15 @@ existing end path. The mesh adapter's hand-maintained copy carries the same orde
 step. Tests: `AdapterTriggerContextTests` (`StartExecutePipelineAsync_WhenContextCreationFails_*`,
 `StartExecutePipelineAsync_ReportsTheStartBeforeTheContextIsCreated`).
 
+## An ended run is kept until its end is fetched
+
+`PipelineRegistration` keeps every run until `EndExecutePipelineAsync` fetches its result, also when it failed. The number
+of runs is no reason to drop one: under load many runs end before their callers get to run again, and the end of a dropped
+run is reported as `Failed` (`execution '...' not found`) although it worked. Runs whose end nobody fetches are removed
+when a run starts and they have ended more than `EndedRunRetention` (5 min) ago; `EndedRunCleanupInterval` (1 min) limits
+how often a start looks for them. So a trigger context that never fetches the end keeps the runs of the last five to seven
+minutes, not all of them.
+
 ## Failure kind of a failed execution
 
 A failed execution reports **what it means for its writes** next to `PipelineExecutionStatus.Failed`:

@@ -28,9 +28,22 @@ public record PipelineRegistration(
     Dictionary<string, object?> Dictionary)
 {
     /// <summary>
+    /// How long a run that has ended is kept for the caller that fetches its end. Callers do that at once, so what is older
+    /// has none.
+    /// </summary>
+    internal static readonly TimeSpan EndedRunRetention = TimeSpan.FromMinutes(5);
+
+    /// <summary>
+    /// How often ended runs are looked for, so that a start does not go through all of them.
+    /// </summary>
+    internal static readonly TimeSpan EndedRunCleanupInterval = TimeSpan.FromMinutes(1);
+
+    /// <summary>
     /// A list of pipeline executions
     /// </summary>
     private readonly ConcurrentDictionary<Guid, PipelineExecution> _pipelineExecutions = new();
+
+    private long _lastCleanup;
 
     /// <summary>
     /// List of trigger extract nodes
@@ -44,6 +57,11 @@ public record PipelineRegistration(
     /// registry only after they have stopped.
     /// </summary>
     internal Task TriggersStopping => _triggersStopping.Task;
+
+    /// <summary>
+    /// The clock for <see cref="EndedRunRetention" />
+    /// </summary>
+    internal TimeProvider TimeProvider { get; init; } = TimeProvider.System;
 
     /// <summary>
     /// Returns true if the pipeline is running in debug mode
@@ -97,22 +115,42 @@ public record PipelineRegistration(
         var pipelineExecution = new PipelineExecution(pipelineExecutionId, startedDateTime,
             executePipelineTask, new Dictionary<string, object?>());
         _pipelineExecutions.TryAdd(pipelineExecutionId, pipelineExecution);
-
-        // Only allow 10 executions to be stored, but only remove completed ones
-        if (_pipelineExecutions.Count > 10)
-        {
-            var oldestCompleted = _pipelineExecutions
-                .Where(x => x.Value.ExecutePipelineTask.IsCompleted)
-                .OrderBy(x => x.Value.StartedDateTime)
-                .FirstOrDefault();
-
-            if (oldestCompleted.Key != Guid.Empty)
-            {
-                _pipelineExecutions.TryRemove(oldestCompleted.Key, out _);
-            }
-        }
+        RemoveForgottenExecutions();
 
         return pipelineExecution;
+    }
+
+    /// <summary>
+    /// Removes the runs whose end nobody has fetched for <see cref="EndedRunRetention" />. Their number is no reason to
+    /// remove one: under load many runs end before their callers get to run again, and such a caller would be told that its
+    /// run is unknown although it worked.
+    /// </summary>
+    private void RemoveForgottenExecutions()
+    {
+        var now = TimeProvider.GetTimestamp();
+        var last = Interlocked.Read(ref _lastCleanup);
+        if (TimeProvider.GetElapsedTime(last, now) < EndedRunCleanupInterval ||
+            Interlocked.CompareExchange(ref _lastCleanup, now, last) != last)
+        {
+            return;
+        }
+
+        foreach (var (id, execution) in _pipelineExecutions)
+        {
+            if (!execution.ExecutePipelineTask.IsCompleted)
+            {
+                continue;
+            }
+
+            if (execution.EndNoticedAt is not { } endNoticedAt)
+            {
+                execution.EndNoticedAt = now;
+            }
+            else if (TimeProvider.GetElapsedTime(endNoticedAt, now) >= EndedRunRetention)
+            {
+                _pipelineExecutions.TryRemove(id, out _);
+            }
+        }
     }
 
     /// <summary>
@@ -124,9 +162,14 @@ public record PipelineRegistration(
     {
         if (_pipelineExecutions.TryGetValue(pipelineExecutionId, out var pipelineExecution))
         {
-            var result = await pipelineExecution.ExecutePipelineTask;
-            _pipelineExecutions.TryRemove(pipelineExecutionId, out _);
-            return result;
+            try
+            {
+                return await pipelineExecution.ExecutePipelineTask;
+            }
+            finally
+            {
+                _pipelineExecutions.TryRemove(pipelineExecutionId, out _);
+            }
         }
 
         throw PipelineExecutionException.PipelineExecutionNotFound(TenantId, PipelineRtEntityId, pipelineExecutionId);

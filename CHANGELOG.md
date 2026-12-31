@@ -7,6 +7,11 @@ collect under `Unreleased` until the next communication release train.
 
 ### Fixed
 
+- AB#11899: a run that worked is no longer reported as failed with `execution '...' not found` when many runs of its
+  pipeline end at the same time. The registration kept ten runs and dropped the oldest ended one, also when its caller had
+  not fetched its end yet; an HTTP caller or a caller that waits for the result got an error for it. An ended run is now
+  kept until its end is fetched, at most about five minutes, and a failed run is removed then as well.
+
 - AB#11890: a pipeline data event that arrives while its pipeline is deployed again is no longer acknowledged without a
   run. The registry now stops the triggers of a pipeline before it removes the pipeline, and registers the new one before
   its triggers start, so what a trigger accepts in between runs with the old or the new definition. An event that meets no

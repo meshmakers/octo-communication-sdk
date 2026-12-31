@@ -7,12 +7,14 @@ using Meshmakers.Octo.Sdk.Common.EtlDataPipeline.Configuration;
 using Meshmakers.Octo.Sdk.Common.EtlDataPipeline.Nodes;
 using Meshmakers.Octo.Sdk.Common.Services;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Time.Testing;
 
 namespace Sdk.Common.Tests.Services;
 
 public class PipelineRegistrationTests
 {
     private readonly Faker _faker = new();
+    private readonly FakeTimeProvider _clock = new();
 
     private PipelineRegistration CreateTestPipelineRegistration(NodeDefinitionRoot? nodeDefinitionRoot = null)
     {
@@ -24,7 +26,7 @@ public class PipelineRegistrationTests
             NodeDefinitionRoot: nodeDefinitionRoot ?? new NodeDefinitionRoot(),
             GlobalConfiguration: A.Fake<IGlobalConfiguration>(),
             Dictionary: new Dictionary<string, object?>()
-        );
+        ) { TimeProvider = _clock };
     }
 
     [Fact]
@@ -78,26 +80,110 @@ public class PipelineRegistrationTests
         Assert.Equal(task, result.ExecutePipelineTask);
     }
 
-    [Fact]
-    public void RegisterExecution_MoreThan10Executions_RemovesOldest()
+    [Theory]
+    [InlineData(11)]
+    [InlineData(20)]
+    [InlineData(1000)]
+    public async Task RegisterExecution_ManyEndedRuns_EachIsKeptUntilItsEndIsFetched(int count)
     {
-        // Arrange
         var pipelineRegistration = CreateTestPipelineRegistration();
-        var executions = new List<(Guid id, DateTime started)>();
-
-        // Register 12 executions
-        for (int i = 0; i < 12; i++)
+        var runs = Enumerable.Range(0, count).Select(_ => Guid.NewGuid()).ToList();
+        for (var i = 0; i < count; i++)
         {
-            var id = Guid.NewGuid();
-            var started = DateTime.UtcNow.AddMinutes(-i);
-            executions.Add((id, started));
-            pipelineRegistration.RegisterExecution(id, started, Task.FromResult<object?>(i));
+            pipelineRegistration.RegisterExecution(runs[i], DateTime.UtcNow.AddMinutes(-i), Task.FromResult<object?>(i));
         }
 
-        // Act & Assert - oldest executions should be removed
-        var oldestExecution = executions.OrderBy(x => x.started).First();
-        var status = pipelineRegistration.GetPipelineExecutionStatus(oldestExecution.id);
-        Assert.Equal(PipelineExecutionStatus.Failed, status); // Not found returns Failed
+        for (var i = 0; i < count; i++)
+        {
+            Assert.Equal(i, await pipelineRegistration.UnregisterExecutionAsync(runs[i]));
+        }
+
+        Assert.Equal(0, CountKept(pipelineRegistration, runs));
+    }
+
+    [Fact]
+    public async Task UnregisterExecutionAsync_FailedRun_IsRemoved()
+    {
+        var pipelineRegistration = CreateTestPipelineRegistration();
+        var run = Guid.NewGuid();
+        pipelineRegistration.RegisterExecution(run, DateTime.UtcNow,
+            Task.FromException<object?>(new InvalidOperationException("broken")));
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => pipelineRegistration.UnregisterExecutionAsync(run));
+
+        Assert.Equal(0, CountKept(pipelineRegistration, [run]));
+    }
+
+    [Fact]
+    public void RegisterExecution_EndIsNeverFetched_IsRemovedAfterTheRetentionOnly()
+    {
+        var pipelineRegistration = CreateTestPipelineRegistration();
+        var forgotten = Guid.NewGuid();
+        var working = Guid.NewGuid();
+        pipelineRegistration.RegisterExecution(forgotten, DateTime.UtcNow, Task.FromResult<object?>("result"));
+        pipelineRegistration.RegisterExecution(working, DateTime.UtcNow, new TaskCompletionSource<object?>().Task);
+
+        StartAnother(pipelineRegistration, PipelineRegistration.EndedRunRetention - TimeSpan.FromSeconds(1));
+        Assert.Equal(2, CountKept(pipelineRegistration, [forgotten, working]));
+
+        StartAnother(pipelineRegistration, PipelineRegistration.EndedRunCleanupInterval);
+        Assert.Equal(0, CountKept(pipelineRegistration, [forgotten]));
+        Assert.Equal(1, CountKept(pipelineRegistration, [working]));
+    }
+
+    /// <summary>
+    ///     The time counts from the end of a run, not from its start.
+    /// </summary>
+    [Fact]
+    public async Task RegisterExecution_LongRunHasJustEnded_IsKept()
+    {
+        var pipelineRegistration = CreateTestPipelineRegistration();
+        var end = new TaskCompletionSource<object?>();
+        var run = Guid.NewGuid();
+        pipelineRegistration.RegisterExecution(run, DateTime.UtcNow, end.Task);
+        for (var i = 0; i < 20; i++)
+        {
+            StartAnother(pipelineRegistration, PipelineRegistration.EndedRunCleanupInterval);
+        }
+
+        end.SetResult("result");
+        StartAnother(pipelineRegistration, PipelineRegistration.EndedRunRetention);
+
+        Assert.Equal("result", await pipelineRegistration.UnregisterExecutionAsync(run));
+    }
+
+    [Fact]
+    public void RegisterExecution_ManyRunsNeverFetched_KeepsThoseOfTheLastMinutesOnly()
+    {
+        const int perSecond = 2;
+        var pipelineRegistration = CreateTestPipelineRegistration();
+        var runs = new List<Guid>();
+        for (var second = 0; second < 1800; second++)
+        {
+            for (var i = 0; i < perSecond; i++)
+            {
+                runs.Add(Guid.NewGuid());
+                pipelineRegistration.RegisterExecution(runs[^1], DateTime.UtcNow, Task.FromResult<object?>(null));
+            }
+
+            _clock.Advance(TimeSpan.FromSeconds(1));
+        }
+
+        // The end of a run is noticed and its age is looked at once per interval each.
+        var longest = PipelineRegistration.EndedRunRetention + 2 * PipelineRegistration.EndedRunCleanupInterval;
+        Assert.InRange(CountKept(pipelineRegistration, runs),
+            PipelineRegistration.EndedRunRetention.TotalSeconds * perSecond, longest.TotalSeconds * perSecond);
+    }
+
+    private void StartAnother(PipelineRegistration pipelineRegistration, TimeSpan after)
+    {
+        _clock.Advance(after);
+        pipelineRegistration.RegisterExecution(Guid.NewGuid(), DateTime.UtcNow, Task.FromResult<object?>(null));
+    }
+
+    private static int CountKept(PipelineRegistration pipelineRegistration, IEnumerable<Guid> runs)
+    {
+        return runs.Count(r => pipelineRegistration.GetExecutionStartTime(r) != null);
     }
 
     [Fact]
