@@ -29,15 +29,15 @@ internal class AdapterTriggerContext(
     public override Task<Guid> StartExecutePipelineAsync(ExecutePipelineOptions executePipelineOptions, object? value = null)
     {
         return _pipelineRunStarter.StartAsync(this, executePipelineOptions,
-            (pipelineExecutionId, slot) => StartRunAsync(pipelineExecutionId, slot, executePipelineOptions, value));
+            (pipelineExecutionId, slot, registration) =>
+                StartRunAsync(pipelineExecutionId, slot, registration, executePipelineOptions, value));
     }
 
     private async Task StartRunAsync(Guid pipelineExecutionId, IPipelineRunSlot slot,
-        ExecutePipelineOptions executePipelineOptions, object? value)
+        PipelineRegistration? pipelineRegistration, ExecutePipelineOptions executePipelineOptions, object? value)
     {
-        if (!_pipelineRegistryService.TryGetPipelineRegistration(TenantId, PipelineRtEntityId,
-                // ReSharper disable once ConditionIsAlwaysTrueOrFalseAccordingToNullableAPIContract
-                out var pipelineRegistration) || pipelineRegistration == null)
+        if (pipelineRegistration == null &&
+            !_pipelineRegistryService.TryGetPipelineRegistration(TenantId, PipelineRtEntityId, out pipelineRegistration))
         {
             _logger.LogError("[{TenantId}] Pipeline {Id} not found", PipelineRtEntityId, TenantId);
             throw PipelineExecutionException.PipelineNotFound(TenantId, PipelineRtEntityId);

@@ -52,6 +52,14 @@ public sealed class PipelineRegistryService(
 
     private int _announcedUpdates;
 
+    /// <summary>
+    /// Which pipelines the running operation changes, null while there is none. Under <see cref="_startSync" />, as the
+    /// decision whether a run may start.
+    /// </summary>
+    private Func<Tuple<string, RtEntityId>, bool>? _isChanging;
+
+    private readonly Lock _startSync = new();
+
     /// <inheritdoc />
     public bool IsUpdating => Volatile.Read(ref _announcedUpdates) > 0 || _registryLock.CurrentCount == 0;
 
@@ -83,6 +91,27 @@ public sealed class PipelineRegistryService(
                 $"Timed out after {RegistryLockTimeout} waiting for the pipeline registry lock ({operation}). " +
                 "A previous registry operation is stuck, most likely an abandoned shutdown whose trigger stop hangs (AB#4968).");
         }
+    }
+
+    /// <summary>
+    /// From here on until the lock is released no guarded run of these pipelines starts.
+    /// </summary>
+    private void BeginChange(Func<Tuple<string, RtEntityId>, bool> isChanging)
+    {
+        lock (_startSync)
+        {
+            _isChanging = isChanging;
+        }
+    }
+
+    private void ReleaseRegistryLock()
+    {
+        lock (_startSync)
+        {
+            _isChanging = null;
+        }
+
+        _registryLock.Release();
     }
 
     /// <summary>
@@ -128,11 +157,13 @@ public sealed class PipelineRegistryService(
         await AcquireRegistryLockAsync(nameof(RegisterPipelineAsync));
         try
         {
+            var changed = CreateByIdKey(tenantId, pipelineConfiguration.PipelineRtEntityId);
+            BeginChange(k => k.Equals(changed));
             await RegisterPipelineCoreAsync(tenantId, pipelineConfiguration);
         }
         finally
         {
-            _registryLock.Release();
+            ReleaseRegistryLock();
         }
     }
 
@@ -240,6 +271,8 @@ public sealed class PipelineRegistryService(
         await AcquireRegistryLockAsync(nameof(RegisterPipelinesAsync));
         try
         {
+            BeginChange(_ => true);
+
             // Unregister any surviving registrations so their trigger nodes are stopped; a bare
             // Clear() would leave them running unmanaged (AB#4559).
             foreach (var byIdKey in _pipelineRegistrationsById.Keys.ToArray())
@@ -277,7 +310,7 @@ public sealed class PipelineRegistryService(
         }
         finally
         {
-            _registryLock.Release();
+            ReleaseRegistryLock();
         }
     }
 
@@ -287,11 +320,13 @@ public sealed class PipelineRegistryService(
         await AcquireRegistryLockAsync(nameof(UnregisterPipelineAsync));
         try
         {
+            var removed = CreateByIdKey(tenantId, pipelineRtEntityId);
+            BeginChange(k => k.Equals(removed));
             await UnregisterPipelineCoreAsync(tenantId, pipelineRtEntityId);
         }
         finally
         {
-            _registryLock.Release();
+            ReleaseRegistryLock();
         }
     }
 
@@ -323,6 +358,7 @@ public sealed class PipelineRegistryService(
         await AcquireRegistryLockAsync(nameof(UnregisterAllPipelinesAsync));
         try
         {
+            BeginChange(k => k.Item1 == tenantId.NormalizeString());
             foreach (var kvp in _pipelineRegistrationsByDataFlowId.Where(x =>
                          x.Key.Item1 == tenantId.NormalizeString()))
             {
@@ -336,7 +372,7 @@ public sealed class PipelineRegistryService(
         }
         finally
         {
-            _registryLock.Release();
+            ReleaseRegistryLock();
         }
     }
 
@@ -383,6 +419,10 @@ public sealed class PipelineRegistryService(
                     toAddOrUpdate.Add(newConfig);
                 }
             }
+
+            var changing = toRemove.Concat(toAddOrUpdate.Select(c => c.PipelineRtEntityId))
+                .Select(id => CreateByIdKey(tenantId, id)).ToHashSet();
+            BeginChange(changing.Contains);
 
             logger.LogInformation(
                 "Selective pipeline update for tenant {TenantId}. Total: {Total}, Unchanged: {Unchanged}, Changed/New: {Changed}, Removed: {Removed}",
@@ -449,7 +489,7 @@ public sealed class PipelineRegistryService(
         }
         finally
         {
-            _registryLock.Release();
+            ReleaseRegistryLock();
         }
     }
 
@@ -526,6 +566,23 @@ public sealed class PipelineRegistryService(
     {
         return _pipelineRegistrationsById.TryGetValue(CreateByIdKey(tenantId, pipelineRtEntityId),
             out pipelineRegistration);
+    }
+
+    /// <inheritdoc />
+    public bool TryGetRegistrationForStart(string tenantId, RtEntityId pipelineRtEntityId,
+        [NotNullWhen(true)] out PipelineRegistration? pipelineRegistration)
+    {
+        var byIdKey = CreateByIdKey(tenantId, pipelineRtEntityId);
+        lock (_startSync)
+        {
+            if (Volatile.Read(ref _announcedUpdates) > 0 || _isChanging?.Invoke(byIdKey) == true)
+            {
+                pipelineRegistration = null;
+                return false;
+            }
+
+            return _pipelineRegistrationsById.TryGetValue(byIdKey, out pipelineRegistration);
+        }
     }
 
     /// <summary>

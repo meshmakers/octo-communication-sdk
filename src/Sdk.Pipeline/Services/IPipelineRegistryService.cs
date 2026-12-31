@@ -67,6 +67,18 @@ public interface IPipelineRegistryService
 #endif
 
     /// <summary>
+    /// Returns the registration a run may start with now: the pipeline is registered, and no running update changes or
+    /// removes it. Both are decided in one step, so that an update that begins afterwards finds the run started. An update
+    /// that leaves the pipeline as it is does not count.
+    /// </summary>
+    /// <param name="tenantId">TenantId of pipeline</param>
+    /// <param name="pipelineRtEntityId">Pipeline runtime id</param>
+    /// <param name="pipelineRegistration">Pipeline registration</param>
+    /// <returns>False when the pipeline is not registered or is being updated</returns>
+    bool TryGetRegistrationForStart(string tenantId, RtEntityId pipelineRtEntityId,
+        [NotNullWhen(true)] out PipelineRegistration? pipelineRegistration);
+
+    /// <summary>
     /// Gets all registered pipeline RtEntityIds for a tenant.
     /// </summary>
     /// <param name="tenantId">TenantId to get pipelines for</param>

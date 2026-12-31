@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using Meshmakers.Octo.Communication.Contracts.DataTransferObjects;
 using Meshmakers.Octo.Sdk.Common.EtlDataPipeline;
 using Meshmakers.Octo.Sdk.Common.EtlDataPipeline.Configuration;
@@ -5,6 +6,14 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 
 namespace Meshmakers.Octo.Sdk.Common.Services;
+
+/// <summary>
+///     Starts a run whose turn it is, see <see cref="IPipelineRunStarter.StartAsync" />.
+/// </summary>
+/// <param name="pipelineExecutionId">The execution id of the run</param>
+/// <param name="slot">What the run occupies until its end</param>
+/// <param name="registration">The registration to run with; null without the setting, the run then takes the current one</param>
+public delegate Task PipelineRunStart(Guid pipelineExecutionId, IPipelineRunSlot slot, PipelineRegistration? registration);
 
 /// <summary>
 ///     Starts a run once the <c>concurrency</c> setting of its trigger allows it. Every implementation of
@@ -20,13 +29,14 @@ public interface IPipelineRunStarter
     /// <param name="startRun">
     ///     Starts the run with the given execution id and returns as soon as it runs. It owns the slot from then on: the task
     ///     of the run disposes it as its last step, so that nobody sees the run ended while it still holds its slot. If it
-    ///     throws, the slot is released here.
+    ///     throws, the slot is released here. A run under the setting gets the registration it has to use, and must not look
+    ///     for it again: the next update may have begun.
     /// </param>
     /// <returns>The execution id</returns>
     /// <exception cref="PipelineRunRefusedException">The run was not started</exception>
     /// <exception cref="PipelineRunCoalescedException">The start is covered by one run after the active one</exception>
     Task<Guid> StartAsync(ITriggerContext context, ExecutePipelineOptions options,
-        Func<Guid, IPipelineRunSlot, Task> startRun);
+        PipelineRunStart startRun);
 
     /// <summary>
     ///     Reports a start that never became a run as a failed execution, so that it is visible.
@@ -65,14 +75,14 @@ internal sealed class PipelineRunStarter(
     private readonly TimeProvider _timeProvider = timeProvider ?? TimeProvider.System;
 
     public async Task<Guid> StartAsync(ITriggerContext context, ExecutePipelineOptions options,
-        Func<Guid, IPipelineRunSlot, Task> startRun)
+        PipelineRunStart startRun)
     {
         var pipelineExecutionId = Guid.NewGuid();
 
         // A dry run changes nothing, so it neither waits nor keeps others waiting.
         if (options.IsDryRun)
         {
-            await startRun(pipelineExecutionId, NoSlot.For(context, pipelineExecutionId)).ConfigureAwait(false);
+            await startRun(pipelineExecutionId, NoSlot.For(context, pipelineExecutionId), null).ConfigureAwait(false);
             return pipelineExecutionId;
         }
 
@@ -87,7 +97,7 @@ internal sealed class PipelineRunStarter(
     ///     arrives while the start waits.
     /// </summary>
     private async Task StartUnderAsync(ITriggerContext context, ExecutePipelineOptions options, Guid pipelineExecutionId,
-        PipelineRunPolicy policy, long startedAt, Func<Guid, IPipelineRunSlot, Task> startRun)
+        PipelineRunPolicy policy, long startedAt, PipelineRunStart startRun)
     {
         try
         {
@@ -120,7 +130,7 @@ internal sealed class PipelineRunStarter(
     /// </summary>
     /// <returns>Null when the run started, or the settings of a new definition the start has to wait under instead</returns>
     private async Task<PipelineRunPolicy?> TryStartAsync(ITriggerContext context, ExecutePipelineOptions options,
-        PipelineRunRequest request, long startedAt, Func<Guid, IPipelineRunSlot, Task> startRun)
+        PipelineRunRequest request, long startedAt, PipelineRunStart startRun)
     {
         if (options.IsSameTrigger == null || request.Policy.Mode == PipelineRunMode.Parallel)
         {
@@ -148,7 +158,7 @@ internal sealed class PipelineRunStarter(
     }
 
     private async Task AcquireAndStartAsync(ITriggerContext context, ExecutePipelineOptions options,
-        PipelineRunRequest request, long startedAt, Func<Guid, IPipelineRunSlot, Task> startRun,
+        PipelineRunRequest request, long startedAt, PipelineRunStart startRun,
         CancellationToken cancellationToken)
     {
         var slot = await guard.AcquireAsync(request, cancellationToken).ConfigureAwait(false);
@@ -162,7 +172,7 @@ internal sealed class PipelineRunStarter(
     ///     of a trigger that is no longer there.
     /// </summary>
     private async Task StartUnlessDeployedAgainAsync(ITriggerContext context, ExecutePipelineOptions options,
-        PipelineRunRequest request, long startedAt, Func<Guid, IPipelineRunSlot, Task> startRun)
+        PipelineRunRequest request, long startedAt, PipelineRunStart startRun)
     {
         using var ended = new CancellationTokenSource();
         var ending = CancelWhenTriggersStopAsync(context, ended);
@@ -214,7 +224,7 @@ internal sealed class PipelineRunStarter(
     /// <returns>Null when the run started, or the changed settings; the slot is released then</returns>
     private async Task<PipelineRunPolicy?> StartUnlessChangedAsync(ITriggerContext context,
         ExecutePipelineOptions options, PipelineRunRequest request, long startedAt, IPipelineRunSlot slot,
-        Func<Guid, IPipelineRunSlot, Task> startRun)
+        PipelineRunStart startRun)
     {
         try
         {
@@ -228,7 +238,7 @@ internal sealed class PipelineRunStarter(
                 return current;
             }
 
-            await startRun(request.PipelineExecutionId, slot).ConfigureAwait(false);
+            await startRun(request.PipelineExecutionId, slot, registration).ConfigureAwait(false);
             return null;
         }
         catch
@@ -313,17 +323,12 @@ internal sealed class PipelineRunStarter(
     }
 
     private async Task RunFollowUpAsync(ITriggerContext context, ExecutePipelineOptions options,
-        PipelineRunRequest request, long startedAt, IPipelineRunSlot slot, Func<Guid, IPipelineRunSlot, Task> startRun)
+        PipelineRunRequest request, long startedAt, IPipelineRunSlot slot, PipelineRunStart startRun)
     {
         try
         {
-            if (options.IsSameTrigger == null)
-            {
-                await StartInSlotAsync(context, options, request, startedAt, slot, startRun, CancellationToken.None)
-                    .ConfigureAwait(false);
-            }
-            else if (await StartFollowUpAsync(context, options, request, startedAt, slot, startRun)
-                         .ConfigureAwait(false) is { } changed)
+            if (await StartFollowUpAsync(context, options, request, startedAt, slot, startRun)
+                    .ConfigureAwait(false) is { } changed)
             {
                 await StartUnderAsync(context, options, request.PipelineExecutionId, changed, startedAt, startRun)
                     .ConfigureAwait(false);
@@ -348,10 +353,17 @@ internal sealed class PipelineRunStarter(
     ///     is always reported.
     /// </summary>
     private async Task<PipelineRunPolicy?> StartFollowUpAsync(ITriggerContext context, ExecutePipelineOptions options,
-        PipelineRunRequest request, long startedAt, IPipelineRunSlot slot, Func<Guid, IPipelineRunSlot, Task> startRun)
+        PipelineRunRequest request, long startedAt, IPipelineRunSlot slot, PipelineRunStart startRun)
     {
         try
         {
+            if (options.IsSameTrigger == null)
+            {
+                await StartInSlotAsync(context, options, request, startedAt, slot, startRun, CancellationToken.None)
+                    .ConfigureAwait(false);
+                return null;
+            }
+
             return await StartUnlessChangedAsync(context, options, request, startedAt, slot, startRun)
                 .ConfigureAwait(false);
         }
@@ -364,17 +376,15 @@ internal sealed class PipelineRunStarter(
 
     private async Task StartInSlotAsync(ITriggerContext context, ExecutePipelineOptions options,
         PipelineRunRequest request, long startedAt, IPipelineRunSlot slot,
-        Func<Guid, IPipelineRunSlot, Task> startRun, CancellationToken cancellationToken)
+        PipelineRunStart startRun, CancellationToken cancellationToken)
     {
         try
         {
-            if (request.Policy.Mode != PipelineRunMode.Parallel)
-            {
-                await WaitForRegistrationAsync(context, options, request, startedAt, cancellationToken)
+            var registration = request.Policy.Mode == PipelineRunMode.Parallel
+                ? null
+                : await WaitForRegistrationAsync(context, options, request, startedAt, cancellationToken)
                     .ConfigureAwait(false);
-            }
-
-            await startRun(request.PipelineExecutionId, slot).ConfigureAwait(false);
+            await startRun(request.PipelineExecutionId, slot, registration).ConfigureAwait(false);
         }
         catch
         {
@@ -384,8 +394,9 @@ internal sealed class PipelineRunStarter(
     }
 
     /// <summary>
-    ///     Waits until the pipeline is registered. While the registry is updated the pipeline may still come back: the start
-    ///     waits as long as its longest wait allows, a noted follow-up run for <see cref="UpdateTimeout" />.
+    ///     Waits until the pipeline is registered and no update changes it, and returns the registration to start with. During
+    ///     an update the old registration may still be there and the new one may still come: the start waits as long as its
+    ///     longest wait allows, a noted follow-up run for <see cref="UpdateTimeout" />.
     /// </summary>
     private async Task<PipelineRegistration> WaitForRegistrationAsync(ITriggerContext context, ExecutePipelineOptions options,
         PipelineRunRequest request, long startedAt, CancellationToken cancellationToken)
@@ -397,7 +408,7 @@ internal sealed class PipelineRunStarter(
         {
             cancellationToken.ThrowIfCancellationRequested();
             PipelineRegistration? registration;
-            while (!registry.TryGetPipelineRegistration(context.TenantId, context.PipelineRtEntityId, out registration!))
+            while (!TryGetRegistration(registry, context, options, out registration))
             {
                 if (request.Policy.Mode == PipelineRunMode.Wait &&
                     _timeProvider.GetElapsedTime(startedAt) >= request.Policy.MaxWait)
@@ -413,6 +424,11 @@ internal sealed class PipelineRunStarter(
 
                 if (_timeProvider.GetElapsedTime(updatedAt) >= RegistrationTimeout)
                 {
+                    if (registry.IsUpdating)
+                    {
+                        throw PipelineRunRefusedException.UpdateTimeout(request);
+                    }
+
                     if (options.IsSameTrigger != null)
                     {
                         throw PipelineRunRefusedException.NotRegisteredAgain(request);
@@ -438,6 +454,18 @@ internal sealed class PipelineRunStarter(
         {
             throw PipelineRunRefusedException.WaitCancelled(request);
         }
+    }
+
+    /// <summary>
+    ///     A start whose caller waits for its result takes the registration that is there, also during an update: it belongs to
+    ///     a run that works already, and the update may wait for the end of that run.
+    /// </summary>
+    private static bool TryGetRegistration(IPipelineRegistryService registry, ITriggerContext context,
+        ExecutePipelineOptions options, [NotNullWhen(true)] out PipelineRegistration? registration)
+    {
+        return options.CallingPipeline != null
+            ? registry.TryGetPipelineRegistration(context.TenantId, context.PipelineRtEntityId, out registration)
+            : registry.TryGetRegistrationForStart(context.TenantId, context.PipelineRtEntityId, out registration);
     }
 
     public async Task ReportNotStartedAsync(ITriggerContext context, ExecutePipelineOptions options,

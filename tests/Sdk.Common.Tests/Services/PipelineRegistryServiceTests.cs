@@ -756,6 +756,92 @@ public class PipelineRegistryServiceTests
         Assert.All(old, c => Assert.True(_service.IsRegistered(tenantId, c.PipelineRtEntityId)));
     }
 
+    /// <summary>
+    /// AB#11359: the first of two changed pipelines still stops, so the second one is registered with its old definition.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task TryGetRegistrationForStart_DuringAnUpdate_OnlyForPipelinesItLeavesAsTheyAre(bool isChangeNotRemoval)
+    {
+        var tenantId = _faker.Random.Guid().ToString();
+        var unchanged = CreateTestPipelineConfiguration("old");
+        PipelineConfigurationDto[] old = [CreateTestPipelineConfiguration("old"), CreateTestPipelineConfiguration("old")];
+        List<PipelineConfigurationDto> target = [unchanged];
+        if (isChangeNotRemoval)
+        {
+            target.AddRange(old.Select(c => new PipelineConfigurationDto(c.DataFlowRtId, c.PipelineRtEntityId,
+                c.IsDebuggingEnabled, "new", new List<ConfigurationDto>())));
+        }
+
+        A.CallTo(() => _configurationSerializer.DeserializeAsync(A<string>._))
+            .ReturnsLazily(() => CreateTestNodeDefinitionRoot());
+        var triggerNode = SetupTriggerNodeMocks();
+        Assert.True(await _service.RegisterPipelinesAsync(tenantId, [unchanged, .. old], []));
+        var before = old.Select(c => ForStart(tenantId, c)).ToArray();
+        Assert.All(before, Assert.NotNull);
+        var stopEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseStop = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        A.CallTo(() => triggerNode.StopAsync(A<ITriggerContext>._)).ReturnsLazily(_ =>
+        {
+            stopEntered.TrySetResult();
+            return releaseStop.Task;
+        });
+
+        var update = _service.UpdatePipelinesAsync(tenantId, target, []);
+        await stopEntered.Task.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
+
+        Assert.Single(old, c => _service.IsRegistered(tenantId, c.PipelineRtEntityId));
+        Assert.All(old, c => Assert.Null(ForStart(tenantId, c)));
+        Assert.NotNull(ForStart(tenantId, unchanged));
+
+        releaseStop.SetResult();
+        Assert.True(await update);
+        var after = old.Select(c => ForStart(tenantId, c)).ToArray();
+        Assert.All(after.Zip(before), p => Assert.NotSame(p.Second, p.First));
+        Assert.All(after, r => Assert.Equal(isChangeNotRemoval, r != null));
+    }
+
+    [Fact]
+    public async Task TryGetRegistrationForStart_WhileAnUpdateIsAnnounced_IsFalse()
+    {
+        var tenantId = _faker.Random.Guid().ToString();
+        var pipeline = CreateTestPipelineConfiguration();
+        A.CallTo(() => _configurationSerializer.DeserializeAsync(A<string>._)).Returns(CreateTestNodeDefinitionRoot());
+        SetupTriggerNodeMocks();
+        await _service.RegisterPipelineAsync(tenantId, pipeline);
+
+        using (_service.BeginUpdate())
+        {
+            Assert.Null(ForStart(tenantId, pipeline));
+        }
+
+        Assert.NotNull(ForStart(tenantId, pipeline));
+    }
+
+    [Fact]
+    public async Task TryGetRegistrationForStart_AfterAnUpdateThatFailed_IsNotBlocked()
+    {
+        var tenantId = _faker.Random.Guid().ToString();
+        var pipeline = CreateTestPipelineConfiguration();
+        A.CallTo(() => _configurationSerializer.DeserializeAsync(A<string>._)).Returns(CreateTestNodeDefinitionRoot());
+        SetupTriggerNodeMocks();
+        await _service.RegisterPipelineAsync(tenantId, pipeline);
+        A.CallTo(() => _configurationSerializer.DeserializeAsync(A<string>._))
+            .ThrowsAsync(new InvalidOperationException("broken definition"));
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => _service.RegisterPipelineAsync(tenantId, pipeline));
+
+        Assert.NotNull(ForStart(tenantId, pipeline));
+    }
+
+    private PipelineRegistration? ForStart(string tenantId, PipelineConfigurationDto pipeline)
+    {
+        return _service.TryGetRegistrationForStart(tenantId, pipeline.PipelineRtEntityId, out var registration)
+            ? registration
+            : null;
+    }
+
     [Fact]
     public void BeginUpdate_IsUpdatingUntilTheLastAnnouncementEnds()
     {

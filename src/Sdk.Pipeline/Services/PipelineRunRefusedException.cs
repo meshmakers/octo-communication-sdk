@@ -135,6 +135,13 @@ public class PipelineRunRefusedException : PipelineExecutionException
             null);
     }
 
+    internal static PipelineRunRefusedException UpdateTimeout(PipelineRunRequest request)
+    {
+        return new PipelineRunRefusedException(PipelineRunRefusal.WaitTimeout, WaitTimeoutErrorCode,
+            $"{Pipeline(request)} was not started: it is being deployed again, and that has not ended in time. Nothing was executed",
+            null);
+    }
+
     private static string Pipeline(PipelineRunRequest request)
     {
         return $"[{request.TenantId}] Pipeline '{request.PipelineRtEntityId}'";

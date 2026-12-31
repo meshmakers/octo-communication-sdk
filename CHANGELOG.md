@@ -68,7 +68,9 @@ collect under `Unreleased` until the next communication release train.
   during a new deployment and gets `PIPELINE_RUN_TRIGGER_GONE` when its route is no longer there. An adapter with its
   own `ITriggerContext` starts its runs through `IPipelineRunStarter`. A trigger marked with
   `[NodeConcurrencyNotSupported]` refuses the setting at deployment (`PIPELINE_CONCURRENCY_NOT_SUPPORTED`).
-  `IPipelineRegistryService` has the new members `IsUpdating` and `BeginUpdate`. Details: `docs/run-concurrency.md`.
+  No run under the setting starts while an update changes its pipeline; it starts after the update with the new definition.
+  `IPipelineRegistryService` has the new members `IsUpdating`, `BeginUpdate` and `TryGetRegistrationForStart`. Details:
+  `docs/run-concurrency.md`.
 
 - A frozen non-web adapter is restarted (AB#11759): `AdapterLivenessHeartbeatService` rewrites the heartbeat file
   `/tmp/adapter-alive` every 10 s from a thread-pool timer, independent of the communication controller (offline start

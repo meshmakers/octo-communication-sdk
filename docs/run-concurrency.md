@@ -88,16 +88,18 @@ restart releases it, and a run on an adapter pool does not pass it.
 
 ## Starting a run
 
-Every `ITriggerContext` implementation starts its runs through `IPipelineRunStarter.StartAsync`. The task of the run
-disposes the slot as its last step. `PipelineRunContractTests` holds what an implementation has to keep; a repository with a
-trigger context of its own runs a copy of it.
+Every `ITriggerContext` implementation starts its runs through `IPipelineRunStarter.StartAsync`. The task of the run disposes
+the slot as its last step. The run uses the `PipelineRegistration` it is handed and keeps it until its end
+(`TriggerContext.KeepRegistrationOfRun`), also without the setting: a deployment or removal takes the registration out of the
+registry while the run works, and `EndExecutePipelineAsync` still has to find the run (AB#11885). `PipelineRunContractTests`
+holds what an implementation has to keep; a repository with a trigger context of its own runs a copy of it.
 
 A start that does not become a run throws `PipelineRunRefusedException`. Its message starts with the code:
 
 | Code | Meaning |
 |---|---|
 | `PIPELINE_RUN_ACTIVE` | `Reject`, and a run is active or waiting; names the active run and since when |
-| `PIPELINE_RUN_WAIT_TIMEOUT` | `maxWait` is over |
+| `PIPELINE_RUN_WAIT_TIMEOUT` | `maxWait` is over, or the update of the pipeline takes too long (below) |
 | `PIPELINE_RUN_NESTED` | it would wait for a run that waits for it |
 | `PIPELINE_RUN_WAIT_CANCELLED` | the wait was ended by a new deployment, the stop of the adapter or a caller who has gone; nothing ran, start again |
 | `PIPELINE_RUN_TRIGGER_GONE` | while the start waited, the pipeline was deployed again without its trigger, or removed; nothing ran |
@@ -112,16 +114,25 @@ when no active run is in the way). Any other failure stays a 500. A caller who d
 
 ## Waiting starts and a new deployment
 
+**No guarded run starts while an update changes its pipeline.** The registry decides under one lock
+(`IPipelineRegistryService.TryGetRegistrationForStart`) that no running update changes or removes the pipeline, and hands
+out the registration. So a start whose turn comes in the moment of the update, or that arrives during it, begins after the
+whole update has ended and with the new definition, and an update that begins afterwards finds a run that has started. An
+update that leaves the pipeline as it is does not hold its starts back. Limits: `maxWait` with `Wait`, 10 seconds with
+`Reject`, 20 minutes for a noted `Coalesce` run; after that the start is refused with `PIPELINE_RUN_WAIT_TIMEOUT`.
+
+Exception: a start whose caller waits for its result (`CallingPipeline`) takes the registration that is there. It belongs to a
+run that works already, and the update may wait for the end of that run.
+
 **HTTP requests and ticks of the cron trigger keep their place.** The trigger sets `ExecutePipelineOptions.IsSameTrigger`; the starter then follows the
-pipeline across deployments, compares the new definition as soon as it is registered and again before the run starts:
+pipeline across deployments, compares the new definition when its update has ended and again before the run starts:
 
 - The trigger is there with the same settings: the start keeps its place and runs with the new definition.
 - Its `concurrency` changed: the start waits again under the new settings, behind the starts that wait there already.
 - The trigger is gone, or the pipeline is not registered 10 seconds after the update of the registry has ended:
   `PIPELINE_RUN_TRIGGER_GONE`. The update itself does not count, however long it takes to stop the old triggers of all
   changed pipelines (`IPipelineRegistryService.IsUpdating`). A restart of the adapter inside its process (tenant update)
-  counts as one update until the pipelines are registered again (`BeginUpdate`). `maxWait` ends the wait also during an
-  update; a noted follow-up run waits at most 20 minutes for it.
+  counts as one update until the pipelines are registered again (`BeginUpdate`).
 - For `FromHttpRequest@2` other access rules (`allowAnonymous`, `requiredRoles`) count as another trigger, because the
   waiting caller was let in by the old ones.
 
