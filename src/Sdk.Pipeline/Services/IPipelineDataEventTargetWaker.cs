@@ -47,8 +47,10 @@ public sealed class HubPipelineDataEventTargetWaker(
     public async Task EnsureTargetRunningAsync(string tenantId, RtEntityId targetPipelineRtEntityId,
         CancellationToken cancellationToken = default)
     {
-        if (pipelineRegistryService.TryGetPipelineRegistration(tenantId, targetPipelineRtEntityId, out _))
+        if (pipelineRegistryService.TryGetPipelineRegistration(tenantId, targetPipelineRtEntityId, out var registration) &&
+            registration?.TriggersStopping.IsCompleted != true)
         {
+            // Not while its triggers stop: the pipeline may be on its way to another workload, which sleeps.
             return;
         }
 

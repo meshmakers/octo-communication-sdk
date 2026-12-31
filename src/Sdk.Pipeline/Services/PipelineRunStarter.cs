@@ -209,7 +209,7 @@ internal sealed class PipelineRunStarter(
     {
         var registry = serviceProvider.GetRequiredService<IPipelineRegistryService>();
         PipelineRegistration? registration;
-        // A new trigger can start a run just before its pipeline is registered.
+        // The pipeline is just being deployed again.
         while (!registry.TryGetPipelineRegistration(context.TenantId, context.PipelineRtEntityId, out registration))
         {
             await Task.Delay(RegistrationPollInterval, _timeProvider, cancellationToken).ConfigureAwait(false);

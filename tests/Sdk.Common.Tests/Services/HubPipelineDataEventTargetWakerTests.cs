@@ -1,5 +1,8 @@
 using FakeItEasy;
 using Meshmakers.Octo.ConstructionKit.Contracts;
+using Meshmakers.Octo.Sdk.Common.EtlDataPipeline;
+using Meshmakers.Octo.Sdk.Common.EtlDataPipeline.Configuration;
+using Meshmakers.Octo.Sdk.Common.EtlDataPipeline.Nodes;
 using Meshmakers.Octo.Sdk.Common.Services;
 using Meshmakers.Octo.Sdk.ServiceClient.CommunicationControllerServices;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -33,6 +36,26 @@ public class HubPipelineDataEventTargetWakerTests
 
         // The sender is running, so the target is too — the common in-workload chaining case.
         A.CallTo(() => _hub.EnsurePipelineWorkloadRunningAsync(A<RtEntityId>._)).MustNotHaveHappened();
+    }
+
+    /// <summary>
+    ///     It stays registered until its triggers have stopped, but its next deployment may be on a workload that sleeps.
+    /// </summary>
+    [Fact]
+    public async Task ATargetWhoseTriggersStop_IsWokenThroughTheController()
+    {
+        var registration = new PipelineRegistration(TenantId, OctoObjectId.GenerateNewId(), _target, false,
+            new NodeDefinitionRoot { Triggers = [] }, A.Fake<IGlobalConfiguration>(), new Dictionary<string, object?>());
+        PipelineRegistration? found;
+        A.CallTo(() => _registry.TryGetPipelineRegistration(TenantId, _target, out found)).Returns(true)
+            .AssignsOutAndRefParameters(registration);
+        await _waker.EnsureTargetRunningAsync(TenantId, _target, TestContext.Current.CancellationToken);
+        A.CallTo(() => _hub.EnsurePipelineWorkloadRunningAsync(A<RtEntityId>._)).MustNotHaveHappened();
+
+        await registration.StopTriggerPipelineNodesAsync();
+        await _waker.EnsureTargetRunningAsync(TenantId, _target, TestContext.Current.CancellationToken);
+
+        A.CallTo(() => _hub.EnsurePipelineWorkloadRunningAsync(_target)).MustHaveHappenedOnceExactly();
     }
 
     [Fact]
