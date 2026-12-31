@@ -7,6 +7,11 @@ collect under `Unreleased` until the next communication release train.
 
 ### Fixed
 
+- AB#11885: a run whose pipeline is deployed again or removed while it works ends properly. It now keeps the registration it
+  was started with until its end; before, the end looked for the pipeline in the registry, the HTTP caller got an empty 200
+  or an error, and the execution stayed `Running`. A trigger context of an adapter's own uses `KeepRegistrationOfRun`,
+  `FindRegistrationOfRun` and `ForgetRegistrationOfRun` of `TriggerContext`.
+
 - AB#11848: adapters with many pipelines register at the adapter hub again. The wait for the controller's answer to the
   register call is now the adapter option `Adapter:HubRegistrationTimeout` (`OCTO_ADAPTER__HUBREGISTRATIONTIMEOUT`)
   with a default of 5 minutes instead of a fixed 90 seconds, which adapters with about 17 pipelines exceeded on every
