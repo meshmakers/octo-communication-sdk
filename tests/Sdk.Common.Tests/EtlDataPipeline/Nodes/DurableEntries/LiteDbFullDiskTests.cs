@@ -18,6 +18,8 @@ public class LiteDbFullDiskTests(ITestOutputHelper outputHelper)
     [InlineData("store", 1000)]
     [InlineData("buffer-first", 1)]
     [InlineData("store-first", 1)]
+    [InlineData("buffer-again", 1)]
+    [InlineData("store-again", 1)]
     [InlineData("buffer-parallel", 1)]
     public async Task StorageFullThenFree_ProcessGoesOn_AndNothingIsLost(string kind, int failedWrites)
     {
@@ -31,6 +33,9 @@ public class LiteDbFullDiskTests(ITestOutputHelper outputHelper)
     [InlineData("store", 1000)]
     [InlineData("buffer-first", 1)]
     [InlineData("store-first", 1)]
+    [InlineData("buffer-again", 1)]
+    [InlineData("store-again", 1)]
+    [InlineData("store-limit", 1)]
     [InlineData("buffer-parallel", 1)]
     public async Task RealVolumeFullThenFree_ProcessGoesOn_AndNothingIsLost(string kind, int failedWrites)
     {
@@ -50,6 +55,13 @@ public class LiteDbFullDiskTests(ITestOutputHelper outputHelper)
         {
             folder.Delete(true);
         }
+    }
+
+    [Fact]
+    [Trait("Category", "Performance")]
+    public async Task PauseOfTheGarbageCollection_WithALargeHeap()
+    {
+        await RunProbe(DotnetHost(), [ProbeAssembly(), "pause", "memory", "1"]);
     }
 
     private static string ProbeAssembly() => Path.Combine(AppContext.BaseDirectory, "LiteDbFullDiskProbe.dll");

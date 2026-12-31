@@ -399,6 +399,13 @@ hosts see only `IDurableEntryStore` (`Put`, `PutMany`, `TryGet`, `Read`, `Confir
   three private LiteDB fields for this (LiteDB issue #2828); when they are missing, the database stays referenced and
   the file is opened again at most once per minute. Both classes can go with LiteDB 6. The edge buffer still drops a
   data point it could not write, with an error in the log.
+- **File still in use after a full disk**: LiteDB 5 can leave a file handle open after a failed write or a failed open,
+  and then cannot open the file again when the full disk has cut off its last page. `LeftFileHandles` then forces one
+  garbage collection, which closes the handle, and the file is opened again at once. That stops the process for a
+  moment, so it happens only for a file that failed before, at most once per 10 seconds for all local databases of the
+  process, with a warning in the log. A write therefore works at the latest about 10 seconds after the disk has space
+  again; calls in between fail at once. When the file stays in use after 6 such attempts, another process holds it: it
+  is still tried every 10 seconds, without a garbage collection.
 - **Nothing is deleted before it is confirmed**: reading (`GetDurableEntry@1`, `ReadDurableEntries@1`) never removes
   an entry; only `ConfirmDurableEntry@1` deletes one.
 - **One LiteDB version**: every package of this repository that uses LiteDB references `$(OctoLiteDbVersion)` from

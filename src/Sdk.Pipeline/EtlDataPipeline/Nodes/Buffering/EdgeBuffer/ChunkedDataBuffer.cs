@@ -32,7 +32,8 @@ internal class ChunkedDataBuffer<T> : IDisposableChunkedDataBuffer<T>
         _logger = logger;
         Metadata = metadata;
         _onDataReceivedCallback = onDataReceivedCallback;
-        _database = new ReopeningLiteDatabase(() => dbFactory.Create(metadata.FileName), logger);
+        _database = new ReopeningLiteDatabase(() => dbFactory.Create(metadata.FileName), logger,
+            fileName: metadata.FileName);
         _database.Open();
     }
 

@@ -1,6 +1,9 @@
 // Arguments: <scenario> <memory | folder on a small volume of its own> <failed writes, for buffer and store>.
 // Scenarios: buffer, store: the disk runs full while they work; buffer-first, store-first: it is full or almost full
-// at the first start; buffer-parallel: it runs full again and again under parallel writes and flushes.
+// at the first start; buffer-again, store-again: it runs full again and again, also while a database is opened again;
+// store-limit: like store-first, with the real time between two garbage collections; buffer-parallel: it runs full again
+// and again under parallel writes and flushes; pause: how long a garbage collection takes with a heap of some 100 MB.
+// No scenario forces a garbage collection between the full disk and the first write that works again.
 // Exit code 0: the store went on after the full disk and lost nothing; 1: a check failed; any other: it crashed.
 
 using System.Collections.Concurrent;
@@ -19,6 +22,11 @@ var failedWrites = int.Parse(args[2]);
 var large = new string('x', 100_000);
 
 int[] almostFull = [0, 1, 2, 3, 4, 6, 8, 12, 16, 24, 40, 64];
+var leftHandles = LeftFileHandles.Shared;
+if (args[0] != "store-limit")
+{
+    leftHandles.Delay = TimeSpan.FromMilliseconds(200);
+}
 
 switch (args[0])
 {
@@ -34,6 +42,18 @@ switch (args[0])
     case "store-first":
         Array.ForEach(almostFull, FirstStartOfStore);
         break;
+    case "store-limit":
+        FirstStartOfStore(1);
+        break;
+    case "buffer-again":
+        RunBufferAgain();
+        break;
+    case "store-again":
+        RunStoreAgain();
+        break;
+    case "pause":
+        MeasurePause();
+        break;
     case "buffer-parallel":
         RunParallel();
         break;
@@ -42,7 +62,7 @@ switch (args[0])
 }
 
 RunFinalizers();
-Console.WriteLine("PROBE done");
+Console.WriteLine($"PROBE done, {leftHandles.Collections} collections closed files");
 return 0;
 
 void RunBuffer()
@@ -133,8 +153,12 @@ void FirstStartOfBuffer(int freePages)
 
     Check(freePages > 0 || stored.Count == 0, "a first start on a full disk stores nothing");
     storage.Free();
-    Check(OnThread(() => (buffer ??= OpenBuffer()).AddDataPoint(key, Point("after"))) > 0,
-        $"write with space again after a first start with {freePages} pages");
+    Recover($"first start with {freePages} pages", () =>
+    {
+        var isStored = false;
+        OnThread(() => Record(() => isStored = (buffer ??= OpenBuffer()).AddDataPoint(key, Point("after")) > 0));
+        return isStored;
+    });
     stored.Add("after");
     Check(!stored.Except(OnThread(() => Flush(buffer!, false))).Any(), $"nothing is lost with {freePages} pages");
     buffer!.Dispose();
@@ -154,16 +178,12 @@ void FirstStartOfStore(int freePages)
     var stored = new List<string>();
     for (var i = 0; i < 12; i++)
     {
-        if (Put(i + new string('x', i % 3 == 0 ? 30_000 : 200)) != null)
-        {
-            // An open handle would keep LiteDB from opening the file again until the garbage collector closes it.
-            Check(storage.OpenFiles() is [], $"write {i} with {freePages} pages left {string.Join(", ", storage.OpenFiles())} open");
-        }
+        Put(i + new string('x', i % 3 == 0 ? 30_000 : 200));
     }
 
     Check(freePages > 0 || stored.Count == 0, "a first start on a full disk stores nothing");
     storage.Free();
-    Check(Put("after") == null, $"write with space again after a first start with {freePages} pages");
+    Recover($"first start with {freePages} pages", () => Put("after") == null);
     Check(!stored.Except(Read()).Any(), $"nothing is lost with {freePages} pages");
     store.Dispose();
 
@@ -180,6 +200,109 @@ void FirstStartOfStore(int freePages)
 
     List<string> Read() => OnThread(() =>
         store.Read("entries", 100).Select(entry => entry.Value!.GetValue<string>()).ToList());
+}
+
+// Every round leaves other pages free, so the disk is full in the write, in its log or in the opening after it.
+void RunBufferAgain()
+{
+    var buffer = OpenBuffer();
+    var stored = new List<string>();
+    for (var round = 0; round < 40; round++)
+    {
+        storage.Fill(round % 9);
+        for (var i = 0; i < 4; i++)
+        {
+            Write($"{round}-{i}", i == 1 ? 30_000 : 200);
+        }
+
+        storage.Free();
+        Recover($"round {round}", () => Write($"{round}-after", 10));
+    }
+
+    Check(!stored.Except(OnThread(() => Flush(buffer, false))).Any(), "nothing is lost");
+    buffer.Dispose();
+
+    bool Write(string id, int size)
+    {
+        var text = id + new string('x', size);
+        var isStored = false;
+        OnThread(() => Record(() => isStored = buffer.AddDataPoint(key, Point(text)) > 0));
+        if (isStored)
+        {
+            stored.Add(text);
+        }
+
+        return isStored;
+    }
+}
+
+void RunStoreAgain()
+{
+    var store = storage.OpenStore();
+    var stored = new List<string>();
+    for (var round = 0; round < 40; round++)
+    {
+        storage.Fill(round % 9);
+        for (var i = 0; i < 4; i++)
+        {
+            Write($"{round}-{i}", i == 1 ? 30_000 : 200);
+        }
+
+        storage.Free();
+        Recover($"round {round}", () => Write($"{round}-after", 10));
+    }
+
+    Check(!stored.Except(OnThread(() => store.Read("entries", 1000).Select(entry => entry.Key).ToList())).Any(),
+        "nothing is lost");
+    store.Dispose();
+
+    bool Write(string id, int size)
+    {
+        if (OnThread(() => Record(() => store.Put("entries", id, JsonValue.Create(new string('x', size))))) != null)
+        {
+            return false;
+        }
+
+        stored.Add(id);
+        return true;
+    }
+}
+
+// The time from "space is back" to the first write that works: at once, or when the time between two garbage collections
+// is over. It tries only these two times: every failed open allocates so much that about 20 of them bring a garbage
+// collection of their own, which a quiet adapter does not get.
+void Recover(string what, Func<bool> write)
+{
+    var time = Stopwatch.StartNew();
+    if (write())
+    {
+        Check(time.Elapsed < TimeSpan.FromSeconds(2), $"{what}: the first write took {time.Elapsed}");
+        return;
+    }
+
+    Thread.Sleep(leftHandles.Delay + TimeSpan.FromMilliseconds(50));
+    Check(write(), $"{what}: no write works after {time.Elapsed}");
+    Console.WriteLine($"PROBE {what}: the first write worked after {time.ElapsedMilliseconds} ms");
+}
+
+void MeasurePause()
+{
+    var heap = new Dictionary<int, JsonObject>();
+    for (var i = 0; GC.GetTotalMemory(false) < 500_000_000; i++)
+    {
+        heap[i] = new JsonObject { ["id"] = i, ["name"] = $"entry {i}", ["values"] = new JsonArray(1, 2.5, "three") };
+    }
+
+    leftHandles.Failed("pause", false);
+    for (var i = 0; i < 3; i++)
+    {
+        Thread.Sleep(leftHandles.Delay);
+        Check(leftHandles.TryClose("pause", out var pause), "a collection runs");
+        Console.WriteLine($"PROBE pause of {pause.TotalMilliseconds:F0} ms, " +
+                          $"{GC.GetTotalMemory(false) / 1_000_000} MB, {heap.Count} objects of the heap");
+    }
+
+    GC.KeepAlive(heap);
 }
 
 // Writers and flushes of two pipelines while the databases are given up and opened again under them.
@@ -238,11 +361,8 @@ void RunParallel()
 
     foreach (var bufferKey in keys)
     {
-        OnThread(() =>
-        {
-            FlushTo(buffer, bufferKey, true, text => Send(bufferKey, text));
-            return true;
-        });
+        Recover("last flush", () => OnThread(() =>
+            Record(() => FlushTo(buffer, bufferKey, true, text => Send(bufferKey, text)))) == null);
     }
 
     buffer.Dispose();
@@ -278,10 +398,10 @@ void RunStore()
     }));
     Check(OnThread(() => store.TryGet("entries", "before", out _)), "read on the full disk");
     storage.Free();
-    RunFinalizers();
 
     var time = Stopwatch.StartNew();
     OnThread(() => Put("after", 2));
+    RunFinalizers();
     OnThread(() => Record(store.CheckWritable) is { } e ? throw e : true);
     Check(time.Elapsed < TimeSpan.FromSeconds(30), "a write with space again does not wait for a lock");
     store.Dispose();
@@ -301,6 +421,15 @@ void RunStore()
 // All on one living thread, as on a thread pool: what LiteDB keeps per thread must not pile up either.
 bool FailWrites(Func<bool> writeFails)
 {
+    if (failedWrites == 1)
+    {
+        // Without the measurement: its garbage collection would close what LiteDB leaves open.
+        var isRejected = true;
+        Record(() => isRejected = writeFails());
+        Check(isRejected, "a write on the full disk stores nothing");
+        return true;
+    }
+
     var warmUp = Math.Min(10, failedWrites - 1);
     var started = Measure();
     for (var i = 0; i < failedWrites; i++)

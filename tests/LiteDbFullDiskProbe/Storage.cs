@@ -19,9 +19,6 @@ internal interface IStorage
 
     /// <summary>Removes every file.</summary>
     void Reset();
-
-    /// <summary>The files that are still open.</summary>
-    string[] OpenFiles();
 }
 
 /// <summary>A real folder on a small volume of its own; it is filled with a ballast file.</summary>
@@ -67,22 +64,6 @@ internal sealed class DiskStorage(string folder) : IStorage
             File.Delete(file);
         }
     }
-
-    public string[] OpenFiles()
-    {
-        return Directory.GetFiles(folder).Where(file =>
-        {
-            try
-            {
-                using var stream = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.None);
-                return false;
-            }
-            catch (IOException)
-            {
-                return true;
-            }
-        }).Select(file => Path.GetFileName(file)).ToArray();
-    }
 }
 
 /// <summary>Files in memory that refuse every write while the storage is full; runs on every platform.</summary>
@@ -105,8 +86,6 @@ internal sealed class MemoryStorage : IStorage, ILiteDBFactory
         _files.Clear();
         Free();
     }
-
-    public string[] OpenFiles() => [];
 
     public LiteDatabase Create(string fileName)
     {

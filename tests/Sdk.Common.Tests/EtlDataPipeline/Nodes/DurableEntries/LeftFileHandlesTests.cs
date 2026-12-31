@@ -1,0 +1,130 @@
+using LiteDB;
+using Meshmakers.Octo.Sdk.Common.EtlDataPipeline.Nodes.Buffering.EdgeBuffer;
+using Microsoft.Extensions.Time.Testing;
+
+namespace Sdk.Common.Tests.EtlDataPipeline.Nodes.DurableEntries;
+
+/// <summary>
+///     When a file that is in use is opened again after a failure. A handle that the test keeps open stands for
+///     another process: the operating system treats both alike.
+/// </summary>
+public sealed class LeftFileHandlesTests : IDisposable
+{
+    private readonly DirectoryInfo _folder = Directory.CreateTempSubdirectory("litedb-left-handles-");
+    private readonly FakeTimeProvider _time = new();
+    private readonly LeftFileHandles _leftHandles;
+    private Action _onCollect = () => { };
+    private int _opened;
+
+    public LeftFileHandlesTests()
+    {
+        _leftHandles = new LeftFileHandles(_time, () => _onCollect());
+    }
+
+    public void Dispose() => _folder.Delete(true);
+
+    [Fact]
+    public void FileInUseAfterAFailedWrite_IsCollectedOnce_AndOpenedInTheSameCall()
+    {
+        using var database = Open("a.db");
+        FailWrite(database);
+        var left = Hold("a.db");
+        _onCollect = left.Dispose;
+
+        Assert.Equal(1, database.Execute(_ => 1));
+
+        Assert.Equal(1, _leftHandles.Collections);
+    }
+
+    [Fact]
+    public void FailedFirstOpen_IsRememberedForTheNextInstanceOfTheFile()
+    {
+        var left = Hold("a.db");
+        _onCollect = left.Dispose;
+        using (var first = Open("a.db"))
+        {
+            Assert.True(LeftFileHandles.IsInUse(Record.Exception(first.Open)));
+        }
+
+        Assert.Equal(0, _leftHandles.Collections);
+
+        using var second = Open("a.db");
+        second.Open();
+
+        Assert.Equal(1, _leftHandles.Collections);
+    }
+
+    [Fact]
+    public void FailureWithoutAFileInUse_NeverCollects()
+    {
+        using var database = Open("a.db");
+
+        for (var i = 0; i < 20; i++)
+        {
+            FailWrite(database);
+            Assert.Equal(1, database.Execute(_ => 1));
+            _time.Advance(_leftHandles.Delay);
+        }
+
+        Assert.Equal(0, _leftHandles.Collections);
+    }
+
+    [Fact]
+    public void AnotherProcessHoldsTheFile_CollectionsEnd_AndTheFileOpensWhenItIsFree()
+    {
+        using var database = Open("a.db");
+        FailWrite(database);
+        var other = Hold("a.db");
+        _opened = 0;
+
+        for (var i = 1; i <= 20; i++)
+        {
+            Assert.True(LeftFileHandles.IsInUse(Record.Exception(() => database.Execute(_ => 1))));
+            var openedBefore = _opened;
+            var waiting = Assert.Throws<IOException>(() => database.Execute(_ => 1));
+            Assert.Contains("still in use after a failure", waiting.Message);
+            Assert.Equal(openedBefore, _opened);
+            _time.Advance(_leftHandles.Delay);
+        }
+
+        Assert.Equal(LeftFileHandles.MaxCollectionsInVain, _leftHandles.Collections);
+        other.Dispose();
+        Assert.Equal(1, database.Execute(_ => 1));
+    }
+
+    [Fact]
+    public void SeveralDatabases_ShareTheLimit()
+    {
+        using var first = Open("a.db");
+        using var second = Open("b.db");
+        FailWrite(first);
+        FailWrite(second);
+        using var holdFirst = Hold("a.db");
+        using var holdSecond = Hold("b.db");
+
+        Assert.Throws<IOException>(() => first.Execute(_ => 1));
+        Assert.Throws<IOException>(() => second.Execute(_ => 1));
+        Assert.Equal(1, _leftHandles.Collections);
+
+        _time.Advance(_leftHandles.Delay);
+        Assert.Throws<IOException>(() => second.Execute(_ => 1));
+        Assert.Throws<IOException>(() => first.Execute(_ => 1));
+        Assert.Equal(2, _leftHandles.Collections);
+    }
+
+    private ReopeningLiteDatabase Open(string name)
+    {
+        var path = Path.Combine(_folder.FullName, name);
+        return new ReopeningLiteDatabase(() =>
+        {
+            _opened++;
+            return new LiteDatabase(path);
+        }, fileName: path, leftFileHandles: _leftHandles);
+    }
+
+    private FileStream Hold(string name) => new(Path.Combine(_folder.FullName, name), FileMode.OpenOrCreate,
+        FileAccess.ReadWrite, FileShare.None);
+
+    private static void FailWrite(ReopeningLiteDatabase database) =>
+        Assert.Throws<IOException>(() => database.Execute<int>(_ => throw new IOException("No space left on device")));
+}

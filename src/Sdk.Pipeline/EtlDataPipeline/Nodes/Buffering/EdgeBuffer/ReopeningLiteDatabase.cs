@@ -1,3 +1,5 @@
+using System.Runtime.CompilerServices;
+using System.Runtime.ExceptionServices;
 using LiteDB;
 using Microsoft.Extensions.Logging;
 
@@ -27,12 +29,40 @@ namespace Meshmakers.Octo.Sdk.Common.EtlDataPipeline.Nodes.Buffering.EdgeBuffer;
 ///         so that they never run. That costs memory and a file handle each time, so the file is then opened again
 ///         at most once per <see cref="ReopenDelay" />; calls in between fail with an <see cref="IOException" />.
 ///     </para>
+///     <para>What LiteDB 5.0.21 can still hold after a failure, and who releases it:</para>
+///     <list type="table">
+///         <item>
+///             <term>Writer of the data and the log file</term>
+///             <description>
+///                 The dispose. When the open fails, nobody: there is no database, and LiteDB drops the open file.
+///             </description>
+///         </item>
+///         <item>
+///             <term>Readers of the failed transaction (data, log)</term>
+///             <description>Nobody: the dispose of the transaction fails before it gives them back.</description>
+///         </item>
+///         <item>
+///             <term>Finalizer and thread slot of the transaction</term>
+///             <description><see cref="LiteDbOpenTransactions" />.</description>
+///         </item>
+///         <item>
+///             <term>Locks and cache pages</term>
+///             <description>Only memory of the old database; the new one has its own.</description>
+///         </item>
+///     </list>
+///     <para>
+///         A handle that nobody releases blocks the next open when LiteDB has to cut off an incomplete last page, which
+///         a full disk often leaves. <see cref="LeftFileHandles" /> closes such handles. Later ways out: hand LiteDB
+///         streams that this code opens and closes itself, or LiteDB 6.
+///     </para>
 /// </remarks>
 internal sealed class ReopeningLiteDatabase(
     Func<LiteDatabase> open,
     ILogger? logger = null,
     Func<LiteDatabase, bool>? trySuppressFinalizers = null,
-    TimeProvider? timeProvider = null) : IDisposable
+    TimeProvider? timeProvider = null,
+    string? fileName = null,
+    LeftFileHandles? leftFileHandles = null) : IDisposable
 {
     internal static readonly TimeSpan ReopenDelay = TimeSpan.FromMinutes(1);
 
@@ -42,6 +72,8 @@ internal sealed class ReopeningLiteDatabase(
     /// <summary><c>LiteException.INVALID_DATAFILE_STATE</c>: LiteDB closes the engine itself on this error.</summary>
     private const int InvalidDatafileState = 999;
 
+    private readonly string _fileName = fileName ?? Guid.NewGuid().ToString();
+    private readonly LeftFileHandles _leftFileHandles = leftFileHandles ?? LeftFileHandles.Shared;
     private readonly Lock _lock = new();
     private readonly TimeProvider _timeProvider = timeProvider ?? TimeProvider.System;
 
@@ -141,7 +173,48 @@ internal sealed class ReopeningLiteDatabase(
             throw new IOException($"The database failed and is opened again at {_reopenNotBefore:O} at the earliest.");
         }
 
-        return _database ??= open();
+        return _database ??= OpenFile();
+    }
+
+    private LiteDatabase OpenFile()
+    {
+        // Known per file, not per instance: when the first open fails, the caller drops this instance.
+        _leftFileHandles.ThrowIfWaiting(_fileName);
+
+        var database = TryOpen(out var failure);
+        if (database == null && LeftFileHandles.IsInUse(failure) &&
+            _leftFileHandles.TryClose(_fileName, out var pause))
+        {
+            logger?.LogWarning(
+                "The database '{FileName}' was still in use after a failure; a garbage collection of {Pause} ms closed " +
+                "the file handles that were left, and the file is opened again", _fileName, pause.TotalMilliseconds);
+            database = TryOpen(out failure);
+        }
+
+        if (database == null)
+        {
+            _leftFileHandles.Failed(_fileName, LeftFileHandles.IsInUse(failure));
+            ExceptionDispatchInfo.Throw(failure!);
+        }
+
+        _leftFileHandles.Opened(_fileName);
+        return database;
+    }
+
+    // A method of its own that has returned before the collection, so that no stack frame keeps what the open left.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private LiteDatabase? TryOpen(out Exception? failure)
+    {
+        try
+        {
+            failure = null;
+            return open();
+        }
+        catch (Exception e)
+        {
+            failure = e;
+            return null;
+        }
     }
 
     private static bool IsStorageFailure(Exception e)
@@ -174,6 +247,7 @@ internal sealed class ReopeningLiteDatabase(
     private void GiveUp(LiteDatabase database, Exception failure)
     {
         _database = null;
+        _leftFileHandles.Failed(_fileName, false);
 
         // Before the dispose, while this method still holds the database: no garbage collection comes in between.
         var isReleased = _trySuppressFinalizers(database);

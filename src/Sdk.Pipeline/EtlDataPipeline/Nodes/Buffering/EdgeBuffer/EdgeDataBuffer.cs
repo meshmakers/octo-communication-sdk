@@ -99,7 +99,7 @@ internal class EdgeDataBuffer<T> : IEdgeDataBuffer<T>, IDisposable
                 var database = dbFactory.Create(metaDataPath);
                 database.UtcDate = true;
                 return database;
-            }, _logger);
+            }, _logger, fileName: metaDataPath);
             _metadataDatabase.Open();
         }
         catch (EdgeDataBufferException e)

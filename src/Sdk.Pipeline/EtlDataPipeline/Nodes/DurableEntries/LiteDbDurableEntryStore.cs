@@ -65,7 +65,7 @@ internal sealed partial class LiteDbDurableEntryStore : IDurableEntryStore, IDis
                 nameof(options));
         }
 
-        _database = new ReopeningLiteDatabase(() => Open(filePath), logger);
+        _database = new ReopeningLiteDatabase(() => Open(filePath), logger, fileName: filePath);
     }
 
     /// <summary>
