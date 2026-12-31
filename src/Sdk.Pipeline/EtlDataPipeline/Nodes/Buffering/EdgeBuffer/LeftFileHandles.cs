@@ -11,6 +11,11 @@ namespace Meshmakers.Octo.Sdk.Common.EtlDataPipeline.Nodes.Buffering.EdgeBuffer;
 ///     collection stops the whole process for a moment. It therefore runs only for a file that failed before and is
 ///     now in use, at most once per <see cref="Delay" /> for all databases of the process together, and at most
 ///     <see cref="MaxCollectionsInVain" /> times in a row for a file that stays in use: then another process holds it.
+///     <para>
+///         LiteDB can open a file although such a handle is left, and needs the file for itself only later, to cut off
+///         an incomplete last page. A file that failed is therefore remembered after it was opened again, until one
+///         collection has run for it or it is deleted.
+///     </para>
 /// </remarks>
 internal sealed class LeftFileHandles(TimeProvider timeProvider, Action? collect = null)
 {
@@ -29,6 +34,17 @@ internal sealed class LeftFileHandles(TimeProvider timeProvider, Action? collect
     internal TimeSpan Delay { get; set; } = TimeSpan.FromSeconds(10);
 
     internal int Collections { get; private set; }
+
+    internal int RememberedFiles
+    {
+        get
+        {
+            lock (_lock)
+            {
+                return _failedFiles.Count;
+            }
+        }
+    }
 
     // Not the time of day: an edge device can set its clock back.
     private TimeSpan Now => timeProvider.GetElapsedTime(_started);
@@ -68,6 +84,7 @@ internal sealed class LeftFileHandles(TimeProvider timeProvider, Action? collect
             pause = Stopwatch.GetElapsedTime(started);
             Collections++;
             file.CollectionsInVain++;
+            file.CanHaveLeftHandle = false;
             _nextCollection = Now + Delay;
             return true;
         }
@@ -98,11 +115,35 @@ internal sealed class LeftFileHandles(TimeProvider timeProvider, Action? collect
             else
             {
                 file.CollectionsInVain = 0;
+                file.CanHaveLeftHandle = true;
             }
         }
     }
 
     public void Opened(string fileName)
+    {
+        lock (_lock)
+        {
+            if (!_failedFiles.TryGetValue(fileName, out var file))
+            {
+                return;
+            }
+
+            if (!file.CanHaveLeftHandle)
+            {
+                _failedFiles.Remove(fileName);
+                return;
+            }
+
+            // Nothing uses the left handle any more, so one collection is enough to close it. When the file is in use
+            // after that one, somebody else holds it.
+            file.CollectionsInVain = MaxCollectionsInVain - 1;
+            file.NotBefore = TimeSpan.Zero;
+        }
+    }
+
+    /// <summary>The file is deleted and its name is not used again.</summary>
+    public void Deleted(string fileName)
     {
         lock (_lock)
         {
@@ -130,6 +171,9 @@ internal sealed class LeftFileHandles(TimeProvider timeProvider, Action? collect
 
     private sealed class FailedFile
     {
+        /// <summary>Whether a write or an opening failed and no collection ran for the file since.</summary>
+        public bool CanHaveLeftHandle { get; set; }
+
         public int CollectionsInVain { get; set; }
         public TimeSpan NotBefore { get; set; }
     }

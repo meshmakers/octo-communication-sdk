@@ -227,6 +227,7 @@ internal class EdgeDataBuffer<T> : IEdgeDataBuffer<T>, IDisposable
         c.Dispose();
 
         _dbFactory.Delete(c.Metadata.FileName);
+        LeftFileHandles.Shared.Deleted(c.Metadata.FileName);
     }
 
     public void MarkAsSent(IChunkedDataBuffer<T> chunk)

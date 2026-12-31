@@ -75,6 +75,54 @@ public sealed class LeftFileHandlesTests : IDisposable
     }
 
     [Fact]
+    public void FileOpenedAgainAfterAFailure_CostsAtMostOneCollection_WhenSomebodyElseHoldsIt()
+    {
+        using (var first = Open("a.db"))
+        {
+            FailWrite(first);
+            first.Open();
+        }
+
+        for (var hold = 0; hold < 3; hold++)
+        {
+            using (Hold("a.db"))
+            {
+                for (var i = 0; i < 10; i++)
+                {
+                    using var refused = Open("a.db");
+                    Assert.Throws<IOException>(refused.Open);
+                    _time.Advance(_leftHandles.Delay);
+                }
+            }
+
+            using var database = Open("a.db");
+            database.Open();
+        }
+
+        Assert.Equal(1, _leftHandles.Collections);
+        Assert.Equal(0, _leftHandles.RememberedFiles);
+    }
+
+    [Fact]
+    public void ManyFailedFiles_AreForgotten_WhenTheyAreDeleted()
+    {
+        for (var i = 0; i < 100; i++)
+        {
+            using var database = Open($"{i}.db");
+            FailWrite(database);
+            database.Open();
+        }
+
+        Assert.Equal(100, _leftHandles.RememberedFiles);
+        for (var i = 0; i < 100; i++)
+        {
+            _leftHandles.Deleted(Path.Combine(_folder.FullName, $"{i}.db"));
+        }
+
+        Assert.Equal(0, _leftHandles.RememberedFiles);
+    }
+
+    [Fact]
     public void HealthyFileHeldBySomebodyElse_NeverCollects_AndOpensAsSoonAsItIsFree()
     {
         using var database = Open("a.db");

@@ -407,6 +407,8 @@ void RunParallel()
     Console.WriteLine($"PROBE parallel: {stored.Count} stored, {rejected} rejected, {sent.Count} sent, {lost} lost");
     Check(rejected >= 20, "the disk was full during the writes");
     Check(lost == 0, "every stored point is sent");
+    Check(leftHandles.RememberedFiles <= 1 + keys.Length,
+        $"deleted chunks are forgotten, only the metadata and the open chunks can be left: {leftHandles.RememberedFiles}");
 
     void Send(string bufferKey, string text)
     {
