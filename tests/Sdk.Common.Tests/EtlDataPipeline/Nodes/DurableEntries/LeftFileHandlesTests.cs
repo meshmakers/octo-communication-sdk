@@ -56,6 +56,25 @@ public sealed class LeftFileHandlesTests : IDisposable
     }
 
     [Fact]
+    public void FileOpenedAgainAfterAFailure_IsStillCollected_WhenItIsInUseLater()
+    {
+        // The file opens although a handle is left: LiteDB needs it for itself only to cut off an incomplete last page.
+        using (var first = Open("a.db"))
+        {
+            FailWrite(first);
+            first.Open();
+        }
+
+        var left = Hold("a.db");
+        _onCollect = left.Dispose;
+
+        using var second = Open("a.db");
+        second.Open();
+
+        Assert.Equal(1, _leftHandles.Collections);
+    }
+
+    [Fact]
     public void HealthyFileHeldBySomebodyElse_NeverCollects_AndOpensAsSoonAsItIsFree()
     {
         using var database = Open("a.db");

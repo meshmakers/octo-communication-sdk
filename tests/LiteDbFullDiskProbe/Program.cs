@@ -1,7 +1,7 @@
 // Arguments: <scenario> <memory | folder on a small volume of its own> <failed writes, for buffer and store>.
 // Scenarios: buffer, store: the disk runs full while they work; buffer-first, store-first: it is full or almost full
 // at the first start; buffer-again, store-again: it runs full again and again, also while a database is opened again;
-// store-limit: like store-first, with the real time between two garbage collections; buffer-parallel: it runs full again
+// buffer-close: it is full or almost full when a flush closes a chunk; store-limit: like store-first, with the real time between two garbage collections; buffer-parallel: it runs full again
 // and again under parallel writes and flushes.
 // No scenario forces a garbage collection between the full disk and the first write that works again.
 // Exit code 0: the store went on after the full disk and lost nothing; 1: a check failed; any other: it crashed.
@@ -12,10 +12,10 @@ using System.Text.Json.Nodes;
 using LiteDB;
 using LiteDbFullDiskProbe;
 using Meshmakers.Octo.Sdk.Common.EtlDataPipeline.Nodes.Buffering.EdgeBuffer;
-using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 
 const string key = "tenant/pipeline";
+var logger = new LastErrorLogger();
 var folder = args[1] == "memory" ? "" : args[1];
 IStorage storage = folder == "" ? new MemoryStorage() : new DiskStorage(folder);
 var failedWrites = int.Parse(args[2]);
@@ -50,6 +50,13 @@ switch (args[0])
         break;
     case "store-again":
         RunStoreAgain();
+        break;
+    case "buffer-close":
+        for (var freePages = 0; freePages <= 60; freePages++)
+        {
+            CloseChunkOnFullDisk(freePages);
+        }
+
         break;
     case "buffer-parallel":
         RunParallel();
@@ -94,7 +101,7 @@ void RunBuffer()
     reopened.Dispose();
 }
 
-EdgeDataBuffer<Dictionary<string, BsonValue>> OpenBuffer() => new(NullLoggerFactory.Instance, storage.Factory,
+EdgeDataBuffer<Dictionary<string, BsonValue>> OpenBuffer() => new(logger, storage.Factory,
     Options.Create(new EdgeDataBufferConfiguration { StoragePath = folder }));
 
 DataPoint<Dictionary<string, BsonValue>> Point(string text) =>
@@ -150,12 +157,7 @@ void FirstStartOfBuffer(int freePages)
 
     Check(freePages > 0 || stored.Count == 0, "a first start on a full disk stores nothing");
     storage.Free();
-    Recover($"first start with {freePages} pages", () =>
-    {
-        var isStored = false;
-        OnThread(() => Record(() => isStored = (buffer ??= OpenBuffer()).AddDataPoint(key, Point("after")) > 0));
-        return isStored;
-    });
+    Recover($"first start with {freePages} pages", () => Add(() => buffer ??= OpenBuffer(), "after"));
     stored.Add("after");
     Check(!stored.Except(OnThread(() => Flush(buffer!, false))).Any(), $"nothing is lost with {freePages} pages");
     buffer!.Dispose();
@@ -180,7 +182,7 @@ void FirstStartOfStore(int freePages)
 
     Check(freePages > 0 || stored.Count == 0, "a first start on a full disk stores nothing");
     storage.Free();
-    Recover($"first start with {freePages} pages", () => Put("after") == null);
+    Recover($"first start with {freePages} pages", () => Put("after"));
     Check(!stored.Except(Read()).Any(), $"nothing is lost with {freePages} pages");
     store.Dispose();
 
@@ -219,17 +221,63 @@ void RunBufferAgain()
     Check(!stored.Except(OnThread(() => Flush(buffer, false))).Any(), "nothing is lost");
     buffer.Dispose();
 
-    bool Write(string id, int size)
+    Exception? Write(string id, int size)
     {
         var text = id + new string('x', size);
-        var isStored = false;
-        OnThread(() => Record(() => isStored = buffer.AddDataPoint(key, Point(text)) > 0));
-        if (isStored)
+        var failure = Add(() => buffer, text);
+        if (failure == null)
         {
             stored.Add(text);
         }
 
-        return isStored;
+        return failure;
+    }
+}
+
+// A write fails and leaves a handle, the file is opened again and works. Later a flush closes the chunk while the disk is
+// full: LiteDB fails in the dispose of the database then, tells nobody, and can leave a file with a cut last page.
+void CloseChunkOnFullDisk(int freePages)
+{
+    storage.Reset();
+    var buffer = OpenBuffer();
+    var stored = new List<string>();
+    Write("first");
+    buffer.Dispose();
+
+    // From here on the chunk is read from its data file, not only from its log.
+    buffer = OpenBuffer();
+    storage.Fill();
+    Check(Add(() => buffer, large) != null, "a write on the full disk stores nothing");
+    storage.Free();
+    Recover($"write before the close with {freePages} pages", () => Write("second"));
+    for (var i = 0; i < 5; i++)
+    {
+        Check(Write(i.ToString()) == null, "write after the file was opened again");
+    }
+
+    storage.Fill(freePages);
+    OnThread(() => Record(() => buffer.TryCloseCurrentChunk(key, true)));
+    storage.Free();
+
+    var sent = new List<string>();
+    Recover($"chunk closed with {freePages} pages", () => OnThread(() => Record(() =>
+    {
+        sent.Clear();
+        FlushTo(buffer, key, false, sent.Add);
+    })));
+    Check(sent.SequenceEqual(stored), $"nothing is lost when a chunk is closed with {freePages} pages");
+    buffer.Dispose();
+
+    Exception? Write(string id)
+    {
+        var text = id + new string('x', 20_000);
+        var failure = Add(() => buffer, text);
+        if (failure == null)
+        {
+            stored.Add(text);
+        }
+
+        return failure;
     }
 }
 
@@ -253,33 +301,45 @@ void RunStoreAgain()
         "nothing is lost");
     store.Dispose();
 
-    bool Write(string id, int size)
+    Exception? Write(string id, int size)
     {
-        if (OnThread(() => Record(() => store.Put("entries", id, JsonValue.Create(new string('x', size))))) != null)
+        var failure = OnThread(() => Record(() => store.Put("entries", id, JsonValue.Create(new string('x', size)))));
+        if (failure == null)
         {
-            return false;
+            stored.Add(id);
         }
 
-        stored.Add(id);
-        return true;
+        return failure;
     }
 }
+
+// The buffer logs a failed write and returns 0; only a chunk that cannot be opened is thrown.
+Exception? Add(Func<EdgeDataBuffer<Dictionary<string, BsonValue>>> buffer, string text) => OnThread(() =>
+{
+    var count = 0;
+    logger.LastError = null;
+    return Record(() => count = buffer().AddDataPoint(key, Point(text))) ??
+           (count > 0 ? null : logger.LastError ?? new InvalidOperationException("the point was not stored"));
+});
 
 // The time from "space is back" to the first write that works: at once, or when the time between two garbage collections
 // is over. It tries only these two times: every failed open allocates so much that about 20 of them bring a garbage
 // collection of their own, which a quiet adapter does not get.
-void Recover(string what, Func<bool> write)
+void Recover(string what, Func<Exception?> write)
 {
     var time = Stopwatch.StartNew();
-    if (write())
+    var first = write();
+    if (first == null)
     {
         Check(time.Elapsed < TimeSpan.FromSeconds(2), $"{what}: the first write took {time.Elapsed}");
         return;
     }
 
     Thread.Sleep(leftHandles.Delay + TimeSpan.FromMilliseconds(50));
-    Check(write(), $"{what}: no write works after {time.Elapsed}");
-    Console.WriteLine($"PROBE {what}: the first write worked after {time.ElapsedMilliseconds} ms");
+    var second = write();
+    Check(second == null, $"{what}: no write works after {time.Elapsed}, {leftHandles.Collections} collections" +
+                          $"{Environment.NewLine}first: {first}{Environment.NewLine}second: {second}");
+    Console.WriteLine($"PROBE {what}: the first write worked after {time.ElapsedMilliseconds} ms ({first.Message})");
 }
 
 // Writers and flushes of two pipelines while the databases are given up and opened again under them.
@@ -339,7 +399,7 @@ void RunParallel()
     foreach (var bufferKey in keys)
     {
         Recover("last flush", () => OnThread(() =>
-            Record(() => FlushTo(buffer, bufferKey, true, text => Send(bufferKey, text)))) == null);
+            Record(() => FlushTo(buffer, bufferKey, true, text => Send(bufferKey, text)))));
     }
 
     buffer.Dispose();

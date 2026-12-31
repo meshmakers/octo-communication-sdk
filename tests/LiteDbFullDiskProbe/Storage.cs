@@ -24,6 +24,9 @@ internal interface IStorage
 /// <summary>A real folder on a small volume of its own; it is filled with a ballast file.</summary>
 internal sealed class DiskStorage(string folder) : IStorage
 {
+    // One array for all writes: a new one each time brings garbage collections that close what LiteDB leaves open.
+    private static readonly byte[] Page = new byte[4096];
+
     private readonly string _ballast = Path.Combine(folder, "ballast.bin");
 
     public ILiteDBFactory Factory { get; } = new LiteDbFileFactory();
@@ -44,7 +47,7 @@ internal sealed class DiskStorage(string folder) : IStorage
         {
             while (true)
             {
-                file.Write(new byte[4096]);
+                file.Write(Page);
             }
         }
         catch (IOException)

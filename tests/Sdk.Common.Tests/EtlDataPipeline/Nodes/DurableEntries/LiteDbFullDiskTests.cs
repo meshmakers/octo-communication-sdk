@@ -20,6 +20,7 @@ public class LiteDbFullDiskTests(ITestOutputHelper outputHelper)
     [InlineData("store-first", 1)]
     [InlineData("buffer-again", 1)]
     [InlineData("store-again", 1)]
+    [InlineData("buffer-close", 1)]
     [InlineData("buffer-parallel", 1)]
     public async Task StorageFullThenFree_ProcessGoesOn_AndNothingIsLost(string kind, int failedWrites)
     {
@@ -35,6 +36,7 @@ public class LiteDbFullDiskTests(ITestOutputHelper outputHelper)
     [InlineData("store-first", 1)]
     [InlineData("buffer-again", 1)]
     [InlineData("store-again", 1)]
+    [InlineData("buffer-close", 1)]
     [InlineData("store-limit", 1)]
     [InlineData("buffer-parallel", 1)]
     public async Task RealVolumeFullThenFree_ProcessGoesOn_AndNothingIsLost(string kind, int failedWrites)
