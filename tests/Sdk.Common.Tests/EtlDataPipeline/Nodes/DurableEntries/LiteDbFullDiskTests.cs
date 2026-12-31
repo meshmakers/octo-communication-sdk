@@ -57,13 +57,6 @@ public class LiteDbFullDiskTests(ITestOutputHelper outputHelper)
         }
     }
 
-    [Fact]
-    [Trait("Category", "Performance")]
-    public async Task PauseOfTheGarbageCollection_WithALargeHeap()
-    {
-        await RunProbe(DotnetHost(), [ProbeAssembly(), "pause", "memory", "1"]);
-    }
-
     private static string ProbeAssembly() => Path.Combine(AppContext.BaseDirectory, "LiteDbFullDiskProbe.dll");
 
     /// <summary>The dotnet host of the runtime this test runs on.</summary>

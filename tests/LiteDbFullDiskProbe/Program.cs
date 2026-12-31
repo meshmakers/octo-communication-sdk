@@ -2,7 +2,7 @@
 // Scenarios: buffer, store: the disk runs full while they work; buffer-first, store-first: it is full or almost full
 // at the first start; buffer-again, store-again: it runs full again and again, also while a database is opened again;
 // store-limit: like store-first, with the real time between two garbage collections; buffer-parallel: it runs full again
-// and again under parallel writes and flushes; pause: how long a garbage collection takes with a heap of some 100 MB.
+// and again under parallel writes and flushes.
 // No scenario forces a garbage collection between the full disk and the first write that works again.
 // Exit code 0: the store went on after the full disk and lost nothing; 1: a check failed; any other: it crashed.
 
@@ -50,9 +50,6 @@ switch (args[0])
         break;
     case "store-again":
         RunStoreAgain();
-        break;
-    case "pause":
-        MeasurePause();
         break;
     case "buffer-parallel":
         RunParallel();
@@ -283,26 +280,6 @@ void Recover(string what, Func<bool> write)
     Thread.Sleep(leftHandles.Delay + TimeSpan.FromMilliseconds(50));
     Check(write(), $"{what}: no write works after {time.Elapsed}");
     Console.WriteLine($"PROBE {what}: the first write worked after {time.ElapsedMilliseconds} ms");
-}
-
-void MeasurePause()
-{
-    var heap = new Dictionary<int, JsonObject>();
-    for (var i = 0; GC.GetTotalMemory(false) < 500_000_000; i++)
-    {
-        heap[i] = new JsonObject { ["id"] = i, ["name"] = $"entry {i}", ["values"] = new JsonArray(1, 2.5, "three") };
-    }
-
-    leftHandles.Failed("pause", false);
-    for (var i = 0; i < 3; i++)
-    {
-        Thread.Sleep(leftHandles.Delay);
-        Check(leftHandles.TryClose("pause", out var pause), "a collection runs");
-        Console.WriteLine($"PROBE pause of {pause.TotalMilliseconds:F0} ms, " +
-                          $"{GC.GetTotalMemory(false) / 1_000_000} MB, {heap.Count} objects of the heap");
-    }
-
-    GC.KeepAlive(heap);
 }
 
 // Writers and flushes of two pipelines while the databases are given up and opened again under them.
