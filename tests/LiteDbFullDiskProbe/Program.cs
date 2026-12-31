@@ -1,6 +1,9 @@
-// Arguments: <buffer|store> <memory | folder on a small volume of its own> <failed writes>.
+// Arguments: <scenario> <memory | folder on a small volume of its own> <failed writes, for buffer and store>.
+// Scenarios: buffer, store: the disk runs full while they work; buffer-first, store-first: it is full or almost full
+// at the first start; buffer-parallel: it runs full again and again under parallel writes and flushes.
 // Exit code 0: the store went on after the full disk and lost nothing; 1: a check failed; any other: it crashed.
 
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Text.Json.Nodes;
 using LiteDB;
@@ -15,13 +18,27 @@ IStorage storage = folder == "" ? new MemoryStorage() : new DiskStorage(folder);
 var failedWrites = int.Parse(args[2]);
 var large = new string('x', 100_000);
 
-if (args[0] == "buffer")
+int[] almostFull = [0, 1, 2, 3, 4, 6, 8, 12, 16, 24, 40, 64];
+
+switch (args[0])
 {
-    RunBuffer();
-}
-else
-{
-    RunStore();
+    case "buffer":
+        RunBuffer();
+        break;
+    case "store":
+        RunStore();
+        break;
+    case "buffer-first":
+        Array.ForEach(almostFull, FirstStartOfBuffer);
+        break;
+    case "store-first":
+        Array.ForEach(almostFull, FirstStartOfStore);
+        break;
+    case "buffer-parallel":
+        RunParallel();
+        break;
+    default:
+        throw new ArgumentException($"unknown scenario '{args[0]}'");
 }
 
 RunFinalizers();
@@ -70,20 +87,178 @@ DataPoint<Dictionary<string, BsonValue>> Point(string text) =>
 List<string> Flush(EdgeDataBuffer<Dictionary<string, BsonValue>> buffer, bool delete)
 {
     var texts = new List<string>();
-    buffer.TryCloseCurrentChunk(key, true);
-    foreach (var chunk in buffer.GetClosedChunks(key).ToList())
-    {
-        texts.AddRange(chunk.GetDataPoints().Select(point => point.Data["text"].AsString));
-        buffer.MarkAsSent(chunk);
-        if (delete)
-        {
-            buffer.DeleteChunk(chunk);
-        }
+    FlushTo(buffer, key, delete, texts.Add);
+    return texts;
+}
 
-        chunk.Dispose();
+void FlushTo(EdgeDataBuffer<Dictionary<string, BsonValue>> buffer, string bufferKey, bool delete, Action<string> send)
+{
+    buffer.TryCloseCurrentChunk(bufferKey, true);
+    foreach (var chunk in buffer.GetClosedChunks(bufferKey))
+    {
+        using (chunk)
+        {
+            foreach (var point in chunk.GetDataPoints())
+            {
+                send(point.Data["text"].AsString);
+            }
+
+            buffer.MarkAsSent(chunk);
+            if (delete)
+            {
+                buffer.DeleteChunk(chunk);
+            }
+        }
+    }
+}
+
+void FirstStartOfBuffer(int freePages)
+{
+    storage.Reset();
+    storage.Fill(freePages);
+    EdgeDataBuffer<Dictionary<string, BsonValue>>? buffer = null;
+    var stored = new List<string>();
+    for (var i = 0; i < 12; i++)
+    {
+        var text = i + new string('x', i % 3 == 0 ? 30_000 : 200);
+        OnThread(() => Record(() =>
+        {
+            buffer ??= OpenBuffer();
+            if (buffer.AddDataPoint(key, Point(text)) > 0)
+            {
+                stored.Add(text);
+            }
+        }));
     }
 
-    return texts;
+    Check(freePages > 0 || stored.Count == 0, "a first start on a full disk stores nothing");
+    RunFinalizers();
+    storage.Free();
+    Check(OnThread(() => (buffer ??= OpenBuffer()).AddDataPoint(key, Point("after"))) > 0,
+        $"write with space again after a first start with {freePages} pages");
+    stored.Add("after");
+    Check(!stored.Except(OnThread(() => Flush(buffer!, false))).Any(), $"nothing is lost with {freePages} pages");
+    buffer!.Dispose();
+
+    var reopened = OpenBuffer();
+    Check(!stored.Except(OnThread(() => Flush(reopened, false))).Any(),
+        $"nothing is lost with {freePages} pages after the buffer was opened again");
+    reopened.Dispose();
+}
+
+void FirstStartOfStore(int freePages)
+{
+    storage.Reset();
+    storage.Fill(freePages);
+    var store = storage.OpenStore();
+    var stored = new List<string>();
+    for (var i = 0; i < 12; i++)
+    {
+        Put(i + new string('x', i % 3 == 0 ? 30_000 : 200));
+    }
+
+    Check(freePages > 0 || stored.Count == 0, "a first start on a full disk stores nothing");
+    RunFinalizers();
+    storage.Free();
+    Check(Put("after") == null, $"write with space again after a first start with {freePages} pages");
+    Check(!stored.Except(Read()).Any(), $"nothing is lost with {freePages} pages");
+    store.Dispose();
+
+    store = storage.OpenStore();
+    Check(!stored.Except(Read()).Any(), $"nothing is lost with {freePages} pages after the store was opened again");
+    store.Dispose();
+
+    Exception? Put(string text) => OnThread(() => Record(() =>
+    {
+        store.Put("entries", $"{text[..2]}-{text.Length}", JsonValue.Create(text));
+        stored.Add(text);
+    }));
+
+    List<string> Read() => OnThread(() =>
+        store.Read("entries", 100).Select(entry => entry.Value!.GetValue<string>()).ToList());
+}
+
+// Writers and flushes of two pipelines while the databases are given up and opened again under them.
+void RunParallel()
+{
+    var buffer = OpenBuffer();
+    string[] keys = ["tenant/one", "tenant/two"];
+    var stored = new ConcurrentDictionary<string, bool>();
+    var sent = new ConcurrentDictionary<string, bool>();
+    var rejected = 0;
+    var isDone = false;
+    var time = Stopwatch.StartNew();
+
+    var writers = Enumerable.Range(0, 4).Select(writer => Start(() =>
+    {
+        var bufferKey = keys[writer % 2];
+        for (var i = 0; i < 150 || (Volatile.Read(ref rejected) < 20 && time.Elapsed < TimeSpan.FromMinutes(1)); i++)
+        {
+            var text = $"{bufferKey}|{writer}|{i}|" + new string('x', i % 5 == 0 ? 20_000 : 300);
+            var isStored = false;
+            Record(() => isStored = buffer.AddDataPoint(bufferKey, Point(text)) > 0);
+            if (isStored)
+            {
+                stored[text] = true;
+            }
+            else
+            {
+                Interlocked.Increment(ref rejected);
+            }
+        }
+    })).ToList();
+    var flushes = keys.Select(bufferKey => Start(() =>
+    {
+        while (!Volatile.Read(ref isDone))
+        {
+            Record(() => FlushTo(buffer, bufferKey, true, text => Send(bufferKey, text)));
+            Thread.Sleep(3);
+        }
+    })).ToList();
+    var disk = Start(() =>
+    {
+        var random = new Random(1);
+        while (!Volatile.Read(ref isDone))
+        {
+            storage.Fill(random.Next(40));
+            Thread.Sleep(random.Next(1, 6));
+            storage.Free();
+            Thread.Sleep(random.Next(1, 6));
+        }
+    });
+
+    writers.ForEach(thread => thread.Join());
+    Volatile.Write(ref isDone, true);
+    flushes.ForEach(thread => thread.Join());
+    disk.Join();
+
+    foreach (var bufferKey in keys)
+    {
+        OnThread(() =>
+        {
+            FlushTo(buffer, bufferKey, true, text => Send(bufferKey, text));
+            return true;
+        });
+    }
+
+    buffer.Dispose();
+    var lost = stored.Keys.Count(text => !sent.ContainsKey(text));
+    Console.WriteLine($"PROBE parallel: {stored.Count} stored, {rejected} rejected, {sent.Count} sent, {lost} lost");
+    Check(rejected >= 20, "the disk was full during the writes");
+    Check(lost == 0, "every stored point is sent");
+
+    void Send(string bufferKey, string text)
+    {
+        Check(text.StartsWith(bufferKey + "|"), "a flush sends only the points of its own key");
+        sent[text] = true;
+    }
+
+    static Thread Start(Action action)
+    {
+        var thread = new Thread(() => action());
+        thread.Start();
+        return thread;
+    }
 }
 
 void RunStore()

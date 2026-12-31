@@ -11,7 +11,8 @@ collect under `Unreleased` until the next communication release train.
   process later, although the disk had space again, and the durable entry store refused every write until a restart. The
   database is now given up after an I/O error and opened again on the next call; what was stored before is kept. A flush
   that fails on a full disk leaves its chunk open for further data. A data point that the edge buffer could not write is
-  still dropped with an error in the log.
+  still dropped with an error in the log. Each time a database is given up, a warning is logged. Deleting a chunk now also
+  deletes the LiteDB log file that a full disk can leave beside it.
 
 - AB#11899: a run that worked is no longer reported as failed with `execution '...' not found` when many runs of its
   pipeline end at the same time. The registration kept ten runs and dropped the oldest ended one, also when its caller had

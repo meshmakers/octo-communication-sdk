@@ -18,7 +18,9 @@ namespace Meshmakers.Octo.Sdk.Common.EtlDataPipeline.Nodes.Buffering.EdgeBuffer;
 ///     </para>
 ///     <para>
 ///         Every action runs under one lock, so no thread works with a database while another one gives it up. An
-///         action therefore returns materialized results, never a query that still reads from the database.
+///         action therefore returns materialized results, not a query that still reads from the database. The one
+///         exception is <see cref="ChunkedDataBuffer{T}.GetDataPoints" />: a closed chunk takes no more writes and
+///         has a single reader, so nothing gives its database up during the read.
 ///     </para>
 ///     <para>
 ///         When the finalizers cannot be switched off, the database stays referenced for the life of the process,
@@ -76,7 +78,7 @@ internal sealed class ReopeningLiteDatabase(
             }
             catch (Exception e) when (IsStorageFailure(e))
             {
-                GiveUp(database);
+                GiveUp(database, e);
                 throw;
             }
         }
@@ -106,7 +108,7 @@ internal sealed class ReopeningLiteDatabase(
                 // After an I/O error there is nothing to roll back: the caller of this lambda gives the database up.
                 if (!IsStorageFailure(e) && !TryRollback(database))
                 {
-                    GiveUp(database);
+                    GiveUp(database, e);
                 }
 
                 throw;
@@ -169,7 +171,7 @@ internal sealed class ReopeningLiteDatabase(
         }
     }
 
-    private void GiveUp(LiteDatabase database)
+    private void GiveUp(LiteDatabase database, Exception failure)
     {
         _database = null;
 
@@ -196,6 +198,12 @@ internal sealed class ReopeningLiteDatabase(
         }
 
         GC.KeepAlive(database);
+
+        // Last, because a log on the same full disk can fail as well. Without the stack trace: the caller gets
+        // the failure itself, and on a full disk every write comes here.
+        logger?.LogWarning(
+            "A LiteDB database is given up after a failure and its file is opened again on a later call: {Failure}",
+            failure.Message);
     }
 
     private void NeverFinalize(LiteDatabase database)

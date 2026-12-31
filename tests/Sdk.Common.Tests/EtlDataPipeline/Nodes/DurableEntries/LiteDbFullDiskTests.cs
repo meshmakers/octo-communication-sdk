@@ -8,6 +8,7 @@ namespace Sdk.Common.Tests.EtlDataPipeline.Nodes.DurableEntries;
 ///     A disk that was full and has space again, for the edge buffer and the durable entry store. LiteDB fails in a
 ///     finalizer then, which ends the process, so each case runs in a process of its own (<c>LiteDbFullDiskProbe</c>).
 /// </summary>
+[Collection(FullDiskCollection.Name)]
 public class LiteDbFullDiskTests(ITestOutputHelper outputHelper)
 {
     [Theory]
@@ -15,6 +16,9 @@ public class LiteDbFullDiskTests(ITestOutputHelper outputHelper)
     [InlineData("store", 1)]
     [InlineData("buffer", 1000)]
     [InlineData("store", 1000)]
+    [InlineData("buffer-first", 1)]
+    [InlineData("store-first", 1)]
+    [InlineData("buffer-parallel", 1)]
     public async Task StorageFullThenFree_ProcessGoesOn_AndNothingIsLost(string kind, int failedWrites)
     {
         await RunProbe(DotnetHost(), [ProbeAssembly(), kind, "memory", failedWrites.ToString()]);
@@ -25,6 +29,9 @@ public class LiteDbFullDiskTests(ITestOutputHelper outputHelper)
     [InlineData("store", 1)]
     [InlineData("buffer", 1000)]
     [InlineData("store", 1000)]
+    [InlineData("buffer-first", 1)]
+    [InlineData("store-first", 1)]
+    [InlineData("buffer-parallel", 1)]
     public async Task RealVolumeFullThenFree_ProcessGoesOn_AndNothingIsLost(string kind, int failedWrites)
     {
         Assert.SkipUnless(await CanMountTmpfs(), "needs Linux with unprivileged user namespaces");
@@ -32,10 +39,10 @@ public class LiteDbFullDiskTests(ITestOutputHelper outputHelper)
         var folder = Directory.CreateTempSubdirectory("litedb-full-disk-");
         try
         {
-            // A 4 MB tmpfs in a mount namespace of its own: a real "No space left on device" that nothing else sees.
+            // A 16 MB tmpfs in a mount namespace of its own: a real "No space left on device" that nothing else sees.
             await RunProbe("unshare",
             [
-                "-rm", "sh", "-c", "mount -t tmpfs -o size=4m tmpfs \"$1\" && exec \"$2\" \"$3\" \"$4\" \"$1\" \"$5\"",
+                "-rm", "sh", "-c", "mount -t tmpfs -o size=16m tmpfs \"$1\" && exec \"$2\" \"$3\" \"$4\" \"$1\" \"$5\"",
                 "sh", folder.FullName, DotnetHost(), ProbeAssembly(), kind, failedWrites.ToString()
             ]);
         }
