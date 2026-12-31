@@ -13,4 +13,10 @@ public record PipelineExecution(
     DateTime StartedDateTime,
     Task<object?> ExecutePipelineTask,
     // ReSharper disable once NotAccessedPositionalProperty.Global
-    Dictionary<string, object?> Properties);
+    Dictionary<string, object?> Properties)
+{
+    /// <summary>
+    /// When the registration noticed that the run has ended, as a timestamp of its clock; null before
+    /// </summary>
+    internal long? EndNoticedAt { get; set; }
+}

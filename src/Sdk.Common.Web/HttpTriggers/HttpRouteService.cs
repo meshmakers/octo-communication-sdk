@@ -167,7 +167,12 @@ public partial class HttpRouteService(
         JsonNode? r;
         try
         {
-            r = await route.ExecuteFunc(input, callerContext);
+            r = await route.ExecuteFunc(input, callerContext with { RequestAborted = context.RequestAborted });
+        }
+        catch (PipelineRunRefusedException refusal)
+        {
+            await AnswerRefusalAsync(context, refusal, path);
+            return;
         }
         catch (Exception ex)
         {
@@ -188,6 +193,28 @@ public partial class HttpRouteService(
             context.Response.ContentType = MimeTypes.MimeTypeJson;
             await context.Response.WriteAsync(r.ToJsonString());
         }
+    }
+
+    /// <summary>
+    ///     409 for a start the <c>concurrency</c> setting of the trigger refused: nothing ran, the caller can try again.
+    /// </summary>
+    private async Task AnswerRefusalAsync(HttpContext context, PipelineRunRefusedException refusal, string path)
+    {
+        logger.LogWarning("Route {Method} {Path} did not start its pipeline: {Reason}", context.Request.Method, path,
+            refusal.Message);
+        context.Response.StatusCode = StatusCodes.Status409Conflict;
+        if (context.RequestAborted.IsCancellationRequested)
+        {
+            return;
+        }
+
+        context.Response.ContentType = MimeTypes.MimeTypeJson;
+        await context.Response.WriteAsync(new JsonObject
+        {
+            ["errorMessage"] = refusal.Message,
+            ["errorCode"] = refusal.ErrorCode,
+            ["activeExecutionId"] = refusal.ActiveRun?.PipelineExecutionId.ToString()
+        }.ToJsonString());
     }
 
     private void AddHeaders(HttpContext context, HttpRouteOptions route, JsonObject input)

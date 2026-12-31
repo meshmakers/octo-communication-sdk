@@ -27,7 +27,7 @@ public class FromPipelineDataEventNodeTests(ServiceCollectionFixture fixture)
 
         var triggerContext = CreateTriggerContext();
 
-        var testee = new FromPipelineDataEventNode(eventHubControl);
+        var testee = CreateTestee(eventHubControl);
 
         await testee.StartAsync(triggerContext);
 
@@ -54,7 +54,7 @@ public class FromPipelineDataEventNodeTests(ServiceCollectionFixture fixture)
         var pipelineRtEntityId = new RtEntityId(new RtCkId<CkTypeId>("System.Communication/Pipeline"), OctoObjectId.GenerateNewId());
         var triggerContext = CreateTriggerContext("My-Tenant", dataFlowRtId, pipelineRtEntityId);
 
-        var testee = new FromPipelineDataEventNode(eventHubControl);
+        var testee = CreateTestee(eventHubControl);
 
         await testee.StartAsync(triggerContext);
 
@@ -72,7 +72,7 @@ public class FromPipelineDataEventNodeTests(ServiceCollectionFixture fixture)
         var eventHubControl = A.Fake<IEventHubControl>();
 
         var triggerContext = CreateTriggerContext();
-        var testee = new FromPipelineDataEventNode(eventHubControl);
+        var testee = CreateTestee(eventHubControl);
         await testee.StartAsync(triggerContext);
 
         await testee.StopAsync(triggerContext);
@@ -83,7 +83,7 @@ public class FromPipelineDataEventNodeTests(ServiceCollectionFixture fixture)
     {
         var eventHubControl = A.Fake<IEventHubControl>();
         var triggerContext = CreateTriggerContext();
-        var testee = new FromPipelineDataEventNode(eventHubControl);
+        var testee = CreateTestee(eventHubControl);
 
         await testee.StopAsync(triggerContext);
     }
@@ -101,7 +101,7 @@ public class FromPipelineDataEventNodeTests(ServiceCollectionFixture fixture)
             A<string>._, A<ExecuteCommandHandler<PipelineDataCommandRequest>>._, A<CommandConsumerOptions>._)).Returns(commandEndpointHandle);
 
         var triggerContext = CreateTriggerContext();
-        var testee = new FromPipelineDataEventNode(eventHubControl);
+        var testee = CreateTestee(eventHubControl);
 
         await testee.StartAsync(triggerContext);
 
@@ -129,7 +129,7 @@ public class FromPipelineDataEventNodeTests(ServiceCollectionFixture fixture)
             new RtCkId<CkTypeId>("System.Communication/Pipeline"), pipelineRtId);
         var triggerContext = CreateTriggerContext("my-tenant", dataFlowRtId, pipelineRtEntityId);
 
-        var testee = new FromPipelineDataEventNode(eventHubControl);
+        var testee = CreateTestee(eventHubControl);
 
         await testee.StartAsync(triggerContext);
 
@@ -152,7 +152,7 @@ public class FromPipelineDataEventNodeTests(ServiceCollectionFixture fixture)
             A<string>._, A<ExecuteCommandHandler<PipelineDataCommandRequest>>._, A<CommandConsumerOptions>._)).Returns(commandEndpointHandle);
 
         var triggerContext = CreateTriggerContext();
-        var testee = new FromPipelineDataEventNode(eventHubControl);
+        var testee = CreateTestee(eventHubControl);
         await testee.StartAsync(triggerContext);
 
         A.CallTo(() => eventHubControl.RegisterRoutedEventConsumer<PipelineDataReceived>(
@@ -180,7 +180,7 @@ public class FromPipelineDataEventNodeTests(ServiceCollectionFixture fixture)
                 A<ExecutePipelineOptions>._, A<object?>._))
             .Returns(Task.FromResult<object?>(pipelineResult));
 
-        var testee = new FromPipelineDataEventNode(eventHubControl);
+        var testee = CreateTestee(eventHubControl);
         await testee.StartAsync(triggerContext);
 
         Assert.NotNull(capturedHandler);
@@ -227,7 +227,7 @@ public class FromPipelineDataEventNodeTests(ServiceCollectionFixture fixture)
                 A<ExecutePipelineOptions>._, A<object?>._))
             .ThrowsAsync(new InvalidOperationException("Variable not found"));
 
-        var testee = new FromPipelineDataEventNode(eventHubControl);
+        var testee = CreateTestee(eventHubControl);
         await testee.StartAsync(triggerContext);
 
         Assert.NotNull(capturedHandler);
@@ -281,7 +281,7 @@ public class FromPipelineDataEventNodeTests(ServiceCollectionFixture fixture)
             .Invokes(call => capturedOptions = (ExecutePipelineOptions)call.Arguments[0]!)
             .Returns(Task.FromResult<object?>(null));
 
-        var testee = new FromPipelineDataEventNode(eventHubControl);
+        var testee = CreateTestee(eventHubControl);
         await testee.StartAsync(triggerContext);
 
         Assert.NotNull(capturedHandler);
@@ -325,7 +325,7 @@ public class FromPipelineDataEventNodeTests(ServiceCollectionFixture fixture)
             .Invokes(call => capturedOptions = (ExecutePipelineOptions)call.Arguments[0]!)
             .Returns(Task.FromResult<object?>(null));
 
-        var testee = new FromPipelineDataEventNode(eventHubControl);
+        var testee = CreateTestee(eventHubControl);
         await testee.StartAsync(triggerContext);
 
         Assert.NotNull(capturedHandler);
@@ -371,7 +371,7 @@ public class FromPipelineDataEventNodeTests(ServiceCollectionFixture fixture)
         A.CallTo(() => triggerContext.ExecuteAsync(A<ExecutePipelineOptions>._, A<object?>._))
             .Returns(Task.FromException<object?>(pipelineFailure));
 
-        await new FromPipelineDataEventNode(eventHubControl).StartAsync(triggerContext);
+        await CreateTestee(eventHubControl).StartAsync(triggerContext);
         await capturedHandler!(new PipelineDataReceived
         {
             TenantId = "test-tenant",
@@ -382,6 +382,12 @@ public class FromPipelineDataEventNodeTests(ServiceCollectionFixture fixture)
         var expectedErrorCalls = failedOnPurpose ? 0 : 1;
         A.CallTo(() => pipelineLogger.Error(A<string>._, A<string>._, A<Exception>._, A<string>._, A<object[]>._))
             .MustHaveHappened(expectedErrorCalls, Times.Exactly);
+    }
+
+    private static FromPipelineDataEventNode CreateTestee(IEventHubControl eventHubControl)
+    {
+        return new FromPipelineDataEventNode(eventHubControl, A.Fake<IDistributionEventHubService>(),
+            new PipelineRunPolicyResolver(new OptInPipelineRunDefaultPolicy()), A.Fake<IPipelineRunStarter>());
     }
 
     private ITriggerContext CreateTriggerContext(string tenantId = "test-tenant",

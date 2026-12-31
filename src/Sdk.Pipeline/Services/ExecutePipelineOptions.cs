@@ -1,5 +1,7 @@
 using Meshmakers.Octo.Communication.Contracts.DataTransferObjects;
 using Meshmakers.Octo.Communication.Contracts.MessageObjects;
+using Meshmakers.Octo.ConstructionKit.Contracts;
+using Meshmakers.Octo.Sdk.Common.EtlDataPipeline.Configuration;
 
 namespace Meshmakers.Octo.Sdk.Common.Services;
 
@@ -97,4 +99,33 @@ public class ExecutePipelineOptions(DateTime transactionStartedDateTime)
     ///     </para>
     /// </remarks>
     public ExecutePipelineMethodInvocation? MethodInvocation { get; set; }
+
+    /// <summary>
+    /// Ends the wait of a start that waits for its turn, see <see cref="IPipelineRunGuard" />. The start is then refused
+    /// with <see cref="PipelineRunRefusal.WaitCancelled" /> and the trigger that set the token deals with it. A run that
+    /// has started is not affected, and neither is a start without the <c>concurrency</c> setting. A trigger that sets
+    /// neither this token nor <see cref="IsSameTrigger" /> does not care for its waiting starts: they end when its pipeline
+    /// is deployed again, and are reported as failed executions.
+    /// </summary>
+    public CancellationToken StartCancellation { get; set; }
+
+    /// <summary>
+    /// Set by a trigger whose waiting start keeps its place when the pipeline is deployed again. Tells whether a trigger of
+    /// the new definition is the one the start came from; the start then runs with the new definition and its
+    /// <c>concurrency</c> setting. Without a match it is refused with <see cref="PipelineRunRefusal.TriggerGone" />. Null
+    /// when the trigger ends its waiting starts itself, see <see cref="StartCancellation" />.
+    /// </summary>
+    public Func<ITriggerNodeConfiguration, bool>? IsSameTrigger { get; set; }
+
+    /// <summary>
+    /// The pipeline whose run waits for the result of this one, null when no run does. A start that would wait for a run
+    /// which waits for it is refused at once.
+    /// </summary>
+    public RtEntityId? CallingPipeline { get; set; }
+
+    /// <summary>
+    /// Whether the trigger tells its caller when the start is refused. If not (default), a refused start is reported as
+    /// a failed execution, so that it is not lost silently.
+    /// </summary>
+    public bool RefusalIsAnswered { get; set; }
 }

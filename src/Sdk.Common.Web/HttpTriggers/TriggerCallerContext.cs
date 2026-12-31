@@ -30,4 +30,10 @@ public sealed record TriggerCallerContext(VerifiedPrincipal? Principal, string? 
 {
     /// <summary>A caller without an identity: no verified principal and no credential.</summary>
     public static readonly TriggerCallerContext Anonymous = new(null, null);
+
+    /// <summary>
+    ///     Cancelled when the caller has gone. Set by the route service. Meant for a start that still waits for its turn; a
+    ///     run that has begun goes on.
+    /// </summary>
+    public CancellationToken RequestAborted { get; init; }
 }

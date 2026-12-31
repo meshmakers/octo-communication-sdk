@@ -41,6 +41,7 @@ repositories need no source change beyond a package reference.
 | `src/Sdk.Pipeline/EtlDataPipeline/**`, `tests/Sdk.Common.PipelineParityTests/**` | `docs/pipeline-data-flow.md` |
 | `src/Sdk.Adapters/{AdapterPool*,HubRegistration*}.cs`, `**/PipelineRegistryService.cs`, `tests/**/AdapterPool*` | `docs/pool-member-recovery.md` |
 | `src/Sdk.PostgreSqlNodes/**`, `tests/Sdk.Common.Tests/PostgreSql/**` | `docs/postgresql-write.md` |
+| `src/Sdk.Pipeline/Services/*PipelineRun*.cs`, `src/Sdk.Pipeline/EtlDataPipeline/Configuration/{TriggerConcurrencyConfiguration,NodeRunStartKindAttribute,TriggerNodeConfiguration}.cs`, `src/Sdk.Pipeline/EtlDataPipeline/AdapterTriggerContext.cs`, `src/Sdk.Pipeline/EtlDataPipeline/Nodes/Triggers/**` | `docs/run-concurrency.md` |
 | `src/Sdk.Pipeline/EtlDataPipeline/PipelineSecretValues.cs`, `src/Sdk.Pipeline/EtlDataPipeline/Nodes/**` | `docs/secret-values-in-pipelines.md` |
 | `src/Sdk.Pipeline/Services/{*TenantScope*,IAdapterLeaseScope}.cs`, `src/Sdk.Adapters/Configure*AdapterTenantId.cs`, `tests/**/TenantIsolation/**` | `docs/tenant-isolation.md` |
 | `src/Sdk.Pipeline/EtlDataPipeline/Configuration/NodeExecutionClassAttribute.cs`, `src/Sdk.Pipeline/EtlDataPipeline/Nodes/Triggers/**` | `docs/trigger-execution.md` |

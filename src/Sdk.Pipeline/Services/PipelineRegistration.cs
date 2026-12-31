@@ -28,14 +28,40 @@ public record PipelineRegistration(
     Dictionary<string, object?> Dictionary)
 {
     /// <summary>
+    /// How long a run that has ended is kept for the caller that fetches its end. Callers do that at once, so what is older
+    /// has none.
+    /// </summary>
+    internal static readonly TimeSpan EndedRunRetention = TimeSpan.FromMinutes(5);
+
+    /// <summary>
+    /// How often ended runs are looked for, so that a start does not go through all of them.
+    /// </summary>
+    internal static readonly TimeSpan EndedRunCleanupInterval = TimeSpan.FromMinutes(1);
+
+    /// <summary>
     /// A list of pipeline executions
     /// </summary>
     private readonly ConcurrentDictionary<Guid, PipelineExecution> _pipelineExecutions = new();
+
+    private long _lastCleanup;
 
     /// <summary>
     /// List of trigger extract nodes
     /// </summary>
     private readonly ConcurrentBag<Tuple<ITriggerPipelineNode, ITriggerContext>> _triggerPipelineNodes = new();
+
+    private readonly TaskCompletionSource _triggersStopping = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    /// <summary>
+    /// Completes when the triggers begin to stop: the pipeline is deployed again or removed. The registration leaves the
+    /// registry only after they have stopped.
+    /// </summary>
+    internal Task TriggersStopping => _triggersStopping.Task;
+
+    /// <summary>
+    /// The clock for <see cref="EndedRunRetention" />
+    /// </summary>
+    internal TimeProvider TimeProvider { get; init; } = TimeProvider.System;
 
     /// <summary>
     /// Returns true if the pipeline is running in debug mode
@@ -89,22 +115,42 @@ public record PipelineRegistration(
         var pipelineExecution = new PipelineExecution(pipelineExecutionId, startedDateTime,
             executePipelineTask, new Dictionary<string, object?>());
         _pipelineExecutions.TryAdd(pipelineExecutionId, pipelineExecution);
-
-        // Only allow 10 executions to be stored, but only remove completed ones
-        if (_pipelineExecutions.Count > 10)
-        {
-            var oldestCompleted = _pipelineExecutions
-                .Where(x => x.Value.ExecutePipelineTask.IsCompleted)
-                .OrderBy(x => x.Value.StartedDateTime)
-                .FirstOrDefault();
-
-            if (oldestCompleted.Key != Guid.Empty)
-            {
-                _pipelineExecutions.TryRemove(oldestCompleted.Key, out _);
-            }
-        }
+        RemoveForgottenExecutions();
 
         return pipelineExecution;
+    }
+
+    /// <summary>
+    /// Removes the runs whose end nobody has fetched for <see cref="EndedRunRetention" />. Their number is no reason to
+    /// remove one: under load many runs end before their callers get to run again, and such a caller would be told that its
+    /// run is unknown although it worked.
+    /// </summary>
+    private void RemoveForgottenExecutions()
+    {
+        var now = TimeProvider.GetTimestamp();
+        var last = Interlocked.Read(ref _lastCleanup);
+        if (TimeProvider.GetElapsedTime(last, now) < EndedRunCleanupInterval ||
+            Interlocked.CompareExchange(ref _lastCleanup, now, last) != last)
+        {
+            return;
+        }
+
+        foreach (var (id, execution) in _pipelineExecutions)
+        {
+            if (!execution.ExecutePipelineTask.IsCompleted)
+            {
+                continue;
+            }
+
+            if (execution.EndNoticedAt is not { } endNoticedAt)
+            {
+                execution.EndNoticedAt = now;
+            }
+            else if (TimeProvider.GetElapsedTime(endNoticedAt, now) >= EndedRunRetention)
+            {
+                _pipelineExecutions.TryRemove(id, out _);
+            }
+        }
     }
 
     /// <summary>
@@ -116,9 +162,14 @@ public record PipelineRegistration(
     {
         if (_pipelineExecutions.TryGetValue(pipelineExecutionId, out var pipelineExecution))
         {
-            var result = await pipelineExecution.ExecutePipelineTask;
-            _pipelineExecutions.TryRemove(pipelineExecutionId, out _);
-            return result;
+            try
+            {
+                return await pipelineExecution.ExecutePipelineTask;
+            }
+            finally
+            {
+                _pipelineExecutions.TryRemove(pipelineExecutionId, out _);
+            }
         }
 
         throw PipelineExecutionException.PipelineExecutionNotFound(TenantId, PipelineRtEntityId, pipelineExecutionId);
@@ -203,6 +254,11 @@ public record PipelineRegistration(
             var triggerContext =
                 contextCreatorService.CreateTriggerContext(TenantId, DataFlowRtId, PipelineRtEntityId, nodeContext,
                     GlobalConfiguration);
+            if (triggerContext is TriggerContext ownContext)
+            {
+                ownContext.TriggersStopping = TriggersStopping;
+            }
+
             try
             {
                 await node.StartAsync(triggerContext);
@@ -242,6 +298,7 @@ public record PipelineRegistration(
     /// </summary>
     private async Task StopStartedTriggerNodesBestEffortAsync()
     {
+        _triggersStopping.TrySetResult();
         while (_triggerPipelineNodes.TryTake(out var triggerTuple))
         {
             try
@@ -273,6 +330,7 @@ public record PipelineRegistration(
     /// </summary>
     public async Task StopTriggerPipelineNodesAsync()
     {
+        _triggersStopping.TrySetResult();
         if (NodeDefinitionRoot.Triggers == null)
         {
             throw PipelineExecutionException.PipelineTriggerMissing(TenantId, PipelineRtEntityId);
@@ -288,7 +346,7 @@ public record PipelineRegistration(
                 // never started waits for the endpoint's ready state forever; the unregister then
                 // held the registry lock indefinitely and every later registration deadlocked on
                 // it. The abandoned stop keeps running in the background - the registration is
-                // already removed from the registry either way, and surfacing the timeout through
+                // removed from the registry either way, and surfacing the timeout through
                 // the existing failure collection is strictly better than never returning.
                 await triggerTuple.Item1.StopAsync(triggerTuple.Item2).WaitAsync(TriggerStopTimeout);
             }

@@ -7,6 +7,23 @@ collect under `Unreleased` until the next communication release train.
 
 ### Fixed
 
+- AB#11899: a run that worked is no longer reported as failed with `execution '...' not found` when many runs of its
+  pipeline end at the same time. The registration kept ten runs and dropped the oldest ended one, also when its caller had
+  not fetched its end yet; an HTTP caller or a caller that waits for the result got an error for it. An ended run is now
+  kept until its end is fetched, at most about five minutes, and a failed run is removed then as well.
+
+- AB#11890: a pipeline data event that arrives while its pipeline is deployed again is no longer acknowledged without a
+  run. The registry now stops the triggers of a pipeline before it removes the pipeline, and registers the new one before
+  its triggers start, so what a trigger accepts in between runs with the old or the new definition. An event that meets no
+  pipeline all the same goes back to its queue. If the broker does not confirm that, a failed execution is reported and
+  the event ends in the error queue. HTTP requests and manual runs that were accepted before their trigger stopped run as
+  well; a request that comes later gets a 404 until the new route is there.
+
+- AB#11885: a run whose pipeline is deployed again or removed while it works ends properly. It now keeps the registration it
+  was started with until its end; before, the end looked for the pipeline in the registry, the HTTP caller got an empty 200
+  or an error, and the execution stayed `Running`. A trigger context of an adapter's own uses `KeepRegistrationOfRun`,
+  `FindRegistrationOfRun` and `ForgetRegistrationOfRun` of `TriggerContext`.
+
 - AB#11848: adapters with many pipelines register at the adapter hub again. The wait for the controller's answer to the
   register call is now the adapter option `Adapter:HubRegistrationTimeout` (`OCTO_ADAPTER__HUBREGISTRATIONTIMEOUT`)
   with a default of 5 minutes instead of a fixed 90 seconds, which adapters with about 17 pipelines exceeded on every
@@ -53,6 +70,19 @@ collect under `Unreleased` until the next communication release train.
   relied on the transitive MassTransit packages has to reference them itself.
 
 ### Added
+
+- Runs of a pipeline, or of a named group of pipelines of a tenant, can be kept from overlapping (AB#11359): the optional
+  setting `concurrency` on triggers with `group`, `whenBusy` (`Reject`, `Wait`, `Coalesce`) and `maxWait`. Without it
+  every trigger behaves as before. `FromPipelineDataEvent@1` and `FromExecutePipelineCommand@1` answer or report a refused
+  start with a code (`PIPELINE_RUN_ACTIVE`, `PIPELINE_RUN_WAIT_TIMEOUT`, `PIPELINE_RUN_NESTED`,
+  `PIPELINE_RUN_WAIT_CANCELLED`); an event that waits during a new deployment goes back to its queue. `FromHttpRequest@2`
+  answers a refused start with 409 (`errorMessage`, `errorCode`, `activeExecutionId`); a waiting request keeps its place
+  during a new deployment and gets `PIPELINE_RUN_TRIGGER_GONE` when its route is no longer there. An adapter with its
+  own `ITriggerContext` starts its runs through `IPipelineRunStarter`. A trigger marked with
+  `[NodeConcurrencyNotSupported]` refuses the setting at deployment (`PIPELINE_CONCURRENCY_NOT_SUPPORTED`).
+  No run under the setting starts while an update changes its pipeline; it starts after the update with the new definition.
+  `IPipelineRegistryService` has the new members `IsUpdating`, `BeginUpdate` and `TryGetRegistrationForStart`. Details:
+  `docs/run-concurrency.md`.
 
 - A frozen non-web adapter is restarted (AB#11759): `AdapterLivenessHeartbeatService` rewrites the heartbeat file
   `/tmp/adapter-alive` every 10 s from a thread-pool timer, independent of the communication controller (offline start

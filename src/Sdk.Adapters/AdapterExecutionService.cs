@@ -100,7 +100,11 @@ public class AdapterExecutionService : IAdapterHubCallbacks
     }
 
     private const int TenantUpdateMaxRetries = 3;
-    private static readonly TimeSpan TenantUpdateBaseDelay = TimeSpan.FromSeconds(5);
+
+    /// <summary>
+    /// Base delay before the adapter starts again after a tenant update; multiplied by the attempt number.
+    /// </summary>
+    internal TimeSpan TenantUpdateBaseDelay { get; set; } = TimeSpan.FromSeconds(5);
 
     /// <inheritdoc />
     public Task PreUpdateTenantAsync(string tenantId)
@@ -116,9 +120,13 @@ public class AdapterExecutionService : IAdapterHubCallbacks
         _registrationState.MarkNotRegistered(
             "the communication controller asked this adapter to restart and register again (tenant update or lost registration)");
 
+        // Starts that wait for their turn keep their place: the pipelines are missing only until the restart is through.
+        var update = _pipelineRegistryService.BeginUpdate();
+
         // Run on a background thread to avoid deadlocks on the SignalR callback thread.
         _ = Task.Run(async () =>
         {
+            using var announced = update;
             try
             {
                 var cancellationToken = CancellationToken.None;

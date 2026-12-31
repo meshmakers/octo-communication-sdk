@@ -50,6 +50,39 @@ public sealed class PipelineRegistryService(
     /// </summary>
     internal TimeSpan RegistryLockTimeout { get; set; } = TimeSpan.FromMinutes(3);
 
+    private int _announcedUpdates;
+
+    /// <summary>
+    /// Which pipelines the running operation changes, null while there is none. Under <see cref="_startSync" />, as the
+    /// decision whether a run may start.
+    /// </summary>
+    private Func<Tuple<string, RtEntityId>, bool>? _isChanging;
+
+    private readonly Lock _startSync = new();
+
+    /// <inheritdoc />
+    public bool IsUpdating => Volatile.Read(ref _announcedUpdates) > 0 || _registryLock.CurrentCount == 0;
+
+    /// <inheritdoc />
+    public IDisposable BeginUpdate()
+    {
+        Interlocked.Increment(ref _announcedUpdates);
+        return new AnnouncedUpdate(this);
+    }
+
+    private sealed class AnnouncedUpdate(PipelineRegistryService registry) : IDisposable
+    {
+        private int _isEnded;
+
+        public void Dispose()
+        {
+            if (Interlocked.Exchange(ref _isEnded, 1) == 0)
+            {
+                Interlocked.Decrement(ref registry._announcedUpdates);
+            }
+        }
+    }
+
     private async Task AcquireRegistryLockAsync(string operation)
     {
         if (!await _registryLock.WaitAsync(RegistryLockTimeout))
@@ -58,6 +91,27 @@ public sealed class PipelineRegistryService(
                 $"Timed out after {RegistryLockTimeout} waiting for the pipeline registry lock ({operation}). " +
                 "A previous registry operation is stuck, most likely an abandoned shutdown whose trigger stop hangs (AB#4968).");
         }
+    }
+
+    /// <summary>
+    /// From here on until the lock is released no guarded run of these pipelines starts.
+    /// </summary>
+    private void BeginChange(Func<Tuple<string, RtEntityId>, bool> isChanging)
+    {
+        lock (_startSync)
+        {
+            _isChanging = isChanging;
+        }
+    }
+
+    private void ReleaseRegistryLock()
+    {
+        lock (_startSync)
+        {
+            _isChanging = null;
+        }
+
+        _registryLock.Release();
     }
 
     /// <summary>
@@ -103,11 +157,13 @@ public sealed class PipelineRegistryService(
         await AcquireRegistryLockAsync(nameof(RegisterPipelineAsync));
         try
         {
+            var changed = CreateByIdKey(tenantId, pipelineConfiguration.PipelineRtEntityId);
+            BeginChange(k => k.Equals(changed));
             await RegisterPipelineCoreAsync(tenantId, pipelineConfiguration);
         }
         finally
         {
-            _registryLock.Release();
+            ReleaseRegistryLock();
         }
     }
 
@@ -148,6 +204,15 @@ public sealed class PipelineRegistryService(
             throw PipelineExecutionException.PipelineTriggerMissing(tenantId, pipelineConfiguration.PipelineRtEntityId);
         }
 
+        // Before a surviving registration is replaced: settings that make no sense are refused at deployment.
+        var policyResolver =
+            serviceProvider.GetService(typeof(PipelineRunPolicyResolver)) as PipelineRunPolicyResolver ??
+            new PipelineRunPolicyResolver(new OptInPipelineRunDefaultPolicy());
+        foreach (var trigger in configurationRoot.Triggers)
+        {
+            policyResolver.Resolve(trigger);
+        }
+
         foreach (var deprecatedNode in NodeDeprecationInspector.FindDeprecatedNodes(configurationRoot))
         {
             logger.LogWarning(
@@ -175,7 +240,10 @@ public sealed class PipelineRegistryService(
         var pipelineRegistration = new PipelineRegistration(tenantId, pipelineConfiguration.DataFlowRtId,
             pipelineConfiguration.PipelineRtEntityId,
             pipelineConfiguration.IsDebuggingEnabled, configurationRoot, globalConfiguration,
-            new Dictionary<string, object?>());
+            new Dictionary<string, object?>()) { TimeProvider = GetTimeProvider() };
+
+        // Before its triggers start: an event that waited in the queue arrives as soon as its trigger listens (AB#11890).
+        _pipelineRegistrationsById[byIdKey] = pipelineRegistration;
 
         // Start trigger nodes - except on a pool member, where work arrives only through the lease
         // (AB#5863 / AB#5828). See IsPoolMemberProcess.
@@ -187,10 +255,17 @@ public sealed class PipelineRegistryService(
         }
         else
         {
-            await pipelineRegistration.StartTriggerPipelineNodesAsync(serviceProvider);
+            try
+            {
+                await pipelineRegistration.StartTriggerPipelineNodesAsync(serviceProvider);
+            }
+            catch
+            {
+                _pipelineRegistrationsById.TryRemove(byIdKey, out _);
+                throw;
+            }
         }
 
-        _pipelineRegistrationsById[byIdKey] = pipelineRegistration;
         _pipelineConfigurationsById[byIdKey] = pipelineConfiguration;
         var list = _pipelineRegistrationsByDataFlowId.GetOrAdd(
             CreateDataFlowIdKey(tenantId, pipelineConfiguration.DataFlowRtId),
@@ -206,6 +281,8 @@ public sealed class PipelineRegistryService(
         await AcquireRegistryLockAsync(nameof(RegisterPipelinesAsync));
         try
         {
+            BeginChange(_ => true);
+
             // Unregister any surviving registrations so their trigger nodes are stopped; a bare
             // Clear() would leave them running unmanaged (AB#4559).
             foreach (var byIdKey in _pipelineRegistrationsById.Keys.ToArray())
@@ -243,7 +320,7 @@ public sealed class PipelineRegistryService(
         }
         finally
         {
-            _registryLock.Release();
+            ReleaseRegistryLock();
         }
     }
 
@@ -253,18 +330,42 @@ public sealed class PipelineRegistryService(
         await AcquireRegistryLockAsync(nameof(UnregisterPipelineAsync));
         try
         {
+            var removed = CreateByIdKey(tenantId, pipelineRtEntityId);
+            BeginChange(k => k.Equals(removed));
             await UnregisterPipelineCoreAsync(tenantId, pipelineRtEntityId);
         }
         finally
         {
-            _registryLock.Release();
+            ReleaseRegistryLock();
         }
     }
 
+    /// <summary>
+    /// Stops the triggers of the pipeline and removes it afterwards, also when a trigger failed to stop. What a trigger
+    /// still accepts while it stops, for example an event the broker had delivered already, thus runs with the old
+    /// definition; the other way round it met no pipeline and was lost (AB#11890). Runs under the concurrency setting are
+    /// held back by <see cref="BeginChange" /> meanwhile.
+    /// </summary>
     private async Task UnregisterPipelineCoreAsync(string tenantId, RtEntityId pipelineRtEntityId)
     {
         var byIdKey = CreateByIdKey(tenantId, pipelineRtEntityId);
         MarkChanged();
+        try
+        {
+            if (_pipelineRegistrationsById.TryGetValue(byIdKey, out var registration))
+            {
+                await registration.StopTriggerPipelineNodesAsync();
+            }
+        }
+        finally
+        {
+            RemoveRegistration(tenantId, byIdKey);
+            MarkChanged();
+        }
+    }
+
+    private void RemoveRegistration(string tenantId, Tuple<string, RtEntityId> byIdKey)
+    {
         _failedRegistrations.TryRemove(byIdKey, out _);
         _pipelineConfigurationsById.TryRemove(byIdKey, out _);
         if (_pipelineRegistrationsById.TryRemove(byIdKey, out var pipelineExecutionItem))
@@ -278,8 +379,6 @@ public sealed class PipelineRegistryService(
                     _pipelineRegistrationsByDataFlowId.TryRemove(dataPipelineIdKey, out _);
                 }
             }
-
-            await pipelineExecutionItem.StopTriggerPipelineNodesAsync();
         }
     }
 
@@ -289,6 +388,7 @@ public sealed class PipelineRegistryService(
         await AcquireRegistryLockAsync(nameof(UnregisterAllPipelinesAsync));
         try
         {
+            BeginChange(k => k.Item1 == tenantId.NormalizeString());
             foreach (var kvp in _pipelineRegistrationsByDataFlowId.Where(x =>
                          x.Key.Item1 == tenantId.NormalizeString()))
             {
@@ -302,7 +402,7 @@ public sealed class PipelineRegistryService(
         }
         finally
         {
-            _registryLock.Release();
+            ReleaseRegistryLock();
         }
     }
 
@@ -349,6 +449,10 @@ public sealed class PipelineRegistryService(
                     toAddOrUpdate.Add(newConfig);
                 }
             }
+
+            var changing = toRemove.Concat(toAddOrUpdate.Select(c => c.PipelineRtEntityId))
+                .Select(id => CreateByIdKey(tenantId, id)).ToHashSet();
+            BeginChange(changing.Contains);
 
             logger.LogInformation(
                 "Selective pipeline update for tenant {TenantId}. Total: {Total}, Unchanged: {Unchanged}, Changed/New: {Changed}, Removed: {Removed}",
@@ -415,7 +519,7 @@ public sealed class PipelineRegistryService(
         }
         finally
         {
-            _registryLock.Release();
+            ReleaseRegistryLock();
         }
     }
 
@@ -494,6 +598,23 @@ public sealed class PipelineRegistryService(
             out pipelineRegistration);
     }
 
+    /// <inheritdoc />
+    public bool TryGetRegistrationForStart(string tenantId, RtEntityId pipelineRtEntityId,
+        [NotNullWhen(true)] out PipelineRegistration? pipelineRegistration)
+    {
+        var byIdKey = CreateByIdKey(tenantId, pipelineRtEntityId);
+        lock (_startSync)
+        {
+            if (Volatile.Read(ref _announcedUpdates) > 0 || _isChanging?.Invoke(byIdKey) == true)
+            {
+                pipelineRegistration = null;
+                return false;
+            }
+
+            return _pipelineRegistrationsById.TryGetValue(byIdKey, out pipelineRegistration);
+        }
+    }
+
     /// <summary>
     ///     Every registration of every tenant, as a snapshot - but only when the registry is settled: no registration,
     ///     update or unregistration runs right now, no pipeline failed to register, and the set of registrations has
@@ -541,7 +662,12 @@ public sealed class PipelineRegistryService(
 
     private DateTimeOffset GetUtcNow()
     {
-        return (serviceProvider.GetService(typeof(TimeProvider)) as TimeProvider ?? TimeProvider.System).GetUtcNow();
+        return GetTimeProvider().GetUtcNow();
+    }
+
+    private TimeProvider GetTimeProvider()
+    {
+        return serviceProvider.GetService(typeof(TimeProvider)) as TimeProvider ?? TimeProvider.System;
     }
 
     private void MarkChanged()
