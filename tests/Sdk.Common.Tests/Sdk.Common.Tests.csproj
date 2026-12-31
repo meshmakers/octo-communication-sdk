@@ -40,6 +40,8 @@
         <ProjectReference Include="..\..\src\Sdk.PostgreSqlNodes\Sdk.PostgreSqlNodes.csproj" />
         <!-- EdgeHostDependencyTests reads its restore output; no code of it is used here. -->
         <ProjectReference Include="..\..\src\Sdk.Common.Web\Sdk.Common.Web.csproj" ReferenceOutputAssembly="false" />
+        <!-- LiteDbFullDiskTests starts this program; its output is copied next to the tests. -->
+        <ProjectReference Include="..\LiteDbFullDiskProbe\LiteDbFullDiskProbe.csproj" />
         <PackageReference Include="Meshmakers.Octo.Sdk.Common" Version="$(OctoCoreLibVersion)" />
     </ItemGroup>
 
