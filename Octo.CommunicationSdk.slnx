@@ -18,6 +18,7 @@
     <Project Path="src/Sdk.SimulationNodes/Sdk.SimulationNodes.csproj" />
   </Folder>
   <Folder Name="/tests/">
+    <Project Path="tests/LiteDbFullDiskProbe/LiteDbFullDiskProbe.csproj" />
     <Project Path="tests/Sdk.Common.IntegrationTests/Sdk.Common.IntegrationTests.csproj" />
     <Project Path="tests/Sdk.Common.PipelineParityTests/Sdk.Common.PipelineParityTests.csproj" />
     <Project Path="tests/Sdk.Common.Tests/Sdk.Common.Tests.csproj" />

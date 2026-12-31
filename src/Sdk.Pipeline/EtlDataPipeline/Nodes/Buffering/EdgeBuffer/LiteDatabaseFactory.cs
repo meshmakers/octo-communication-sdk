@@ -37,11 +37,21 @@ internal class LiteDbFileFactory : ILiteDBFactory
         try
         {
             File.Delete(fileName);
+
+            // LiteDB leaves its log behind when the database could not be closed properly, as on a full disk.
+            File.Delete(LogFileName(fileName));
         }
         catch (Exception)
         {
             throw EdgeDataBufferException.CantDeleteFile(fileName);
         }
+    }
+
+    /// <summary>The name LiteDB gives the log of a database file: <c>name-log.ext</c> beside <c>name.ext</c>.</summary>
+    private static string LogFileName(string fileName)
+    {
+        return Path.Combine(Path.GetDirectoryName(fileName) ?? "",
+            Path.GetFileNameWithoutExtension(fileName) + "-log" + Path.GetExtension(fileName));
     }
 }
 

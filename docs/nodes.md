@@ -389,6 +389,29 @@ hosts see only `IDurableEntryStore` (`Put`, `PutMany`, `TryGet`, `Read`, `Confir
   limit, a disposed store) rolls the transaction back and throws to the node, which fails the run; it is never logged
   and swallowed as `LiteDatabaseExtensions.WithTransaction` of the edge buffer does. When the checkpoint fails after
   the commit the caller gets the exception too; writing again is safe (upsert).
+- **Full disk**: after an I/O error LiteDB 5 cannot use the open database any more: the failed transaction blocks
+  later writers, and its finalizer ends the process. `ReopeningLiteDatabase` therefore gives the database up and opens
+  the file again on the next call, for the durable store and for both databases of the edge buffer (chunk and
+  metadata). A write works again as soon as the disk has space, without a restart; what was committed before is kept.
+  Each time a database is given up, a warning in the log says so. Calls run under one lock per database, so none works
+  with a database that another one gives up. Only the data points of a closed chunk are read outside that lock, while
+  the caller enumerates them: a closed chunk takes no more writes and has one reader. `LiteDbOpenTransactions` reads
+  three private LiteDB fields for this (LiteDB issue #2828); when they are missing, the database stays referenced and
+  the file is opened again at most once per minute. Both classes can go with LiteDB 6. The edge buffer still drops a
+  data point it could not write, with an error in the log.
+- **File still in use after a full disk**: LiteDB 5 can leave a file handle open after a failed write or a failed open,
+  and then cannot open the file again when the full disk has cut off its last page. `LeftFileHandles` then forces one
+  garbage collection, which closes the handle, and the file is opened again at once. That stops the process for a
+  moment, so it happens only for a file that failed before, at most once per 10 seconds for all local databases of the
+  process, with a warning in the log. A write therefore usually works at the latest about 10 seconds after the disk has
+  space again. When several databases failed, one can have to wait for a second round, about 20 seconds. Calls in
+  between fail at once. When the file stays in use after 6 such attempts, another process holds it: it is still tried
+  every 10 seconds, without a garbage collection. LiteDB can also open a file at first although a handle is left, and
+  need it for itself only later, for example after a flush that closed the chunk on a full disk. A file that failed is
+  therefore remembered until one garbage collection has run for it or until it is deleted. So when another process holds
+  such a file later, that can cost one garbage collection that would not be needed. A file that is in use without an
+  earlier failure is not affected: the call fails, no garbage collection is forced, and the next call tries again at
+  once.
 - **Nothing is deleted before it is confirmed**: reading (`GetDurableEntry@1`, `ReadDurableEntries@1`) never removes
   an entry; only `ConfirmDurableEntry@1` deletes one.
 - **One LiteDB version**: every package of this repository that uses LiteDB references `$(OctoLiteDbVersion)` from
@@ -418,7 +441,10 @@ hosts see only `IDurableEntryStore` (`Put`, `PutMany`, `TryGet`, `Read`, `Confir
 
 Tests: `LiteDbDurableEntryStoreTests` (round trip, a new store instance on the same file reads the entry, upsert,
 missing key, null, areas, failed writes throw, one transaction over several areas rolled back as a whole, a full disk
-through a failing stream, read order and limit, confirm, writable check, area and key rules, registration),
+through a failing stream, readers and writers while the database is reopened, read order and limit, confirm, writable
+check, area and key rules, registration), `ReopeningLiteDatabaseTests` (LiteDB fields, reopening once per minute),
+`LiteDbFullDiskTests` (full disk and space again for the edge buffer and the store, in the process
+`tests/LiteDbFullDiskProbe`; on Linux with user namespaces also on a real full volume),
 `DurableEntryNodeTests` (all four nodes, missing key, number key, key and value errors, failed write fails the node,
 node registration), `FailNodeSchemaTests` (the two new nodes are strict). There are no crash or power-loss tests of
 LiteDB; its flush behaviour is documented above from its source.

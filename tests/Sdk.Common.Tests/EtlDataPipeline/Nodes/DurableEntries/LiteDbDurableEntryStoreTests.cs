@@ -374,6 +374,67 @@ public sealed class LiteDbDurableEntryStoreTests : IDisposable
         Assert.True(ChainContainsIoException(thrown), thrown.ToString());
     }
 
+    /// <summary>A reader never sees the database another thread gives up: any exception in a reader fails the test.</summary>
+    [Fact]
+    public async Task ReadersAndWriters_KeepWorking_WhileFailedWritesReopenTheDatabase()
+    {
+        var data = new FailingStream();
+        var log = new FailingStream();
+        var store = CreateStore(() => new LiteDatabase(data, null, log));
+        store.Put("entries", "kept", JsonValue.Create(1L));
+        var written = 0;
+        var failed = 0;
+        var writersDone = false;
+
+        var writers = Enumerable.Range(0, 3).Select(writer => Task.Run(() =>
+        {
+            for (var i = 0; i < 100; i++)
+            {
+                try
+                {
+                    store.Put($"writer{writer}", $"k{i}", JsonValue.Create(new string('y', 20_000)));
+                    Interlocked.Increment(ref written);
+                }
+                catch (IOException)
+                {
+                    Interlocked.Increment(ref failed);
+                }
+            }
+        }, TestContext.Current.CancellationToken)).ToArray();
+        var readers = Enumerable.Range(0, 3).Select(_ => Task.Run(() =>
+        {
+            while (!Volatile.Read(ref writersDone))
+            {
+                Assert.True(store.TryGet("entries", "kept", out var value));
+                Assert.Equal(1, value!.GetValue<long>());
+                Assert.Single(store.Read("entries", 10));
+            }
+        }, TestContext.Current.CancellationToken)).ToArray();
+        var disk = Task.Run(async () =>
+        {
+            while (!Volatile.Read(ref writersDone))
+            {
+                data.IsFull = log.IsFull = !log.IsFull;
+                await Task.Delay(2, TestContext.Current.CancellationToken);
+            }
+        }, TestContext.Current.CancellationToken);
+
+        try
+        {
+            await Task.WhenAll(writers);
+        }
+        finally
+        {
+            Volatile.Write(ref writersDone, true);
+        }
+
+        await Task.WhenAll([.. readers, disk]);
+        data.IsFull = log.IsFull = false;
+
+        Assert.True(written > 0 && failed > 0, $"{written} written, {failed} failed");
+        Assert.True(Enumerable.Range(0, 3).Sum(writer => store.Read($"writer{writer}", 1000).Count) >= written);
+    }
+
     [Fact]
     public void CheckWritable_OnAFullDisk_Throws()
     {
@@ -442,6 +503,11 @@ public sealed class LiteDbDurableEntryStoreTests : IDisposable
             }
 
             base.SetLength(value);
+        }
+
+        // LiteDB closes its streams with the database; what they hold stays, as it does in a file.
+        protected override void Dispose(bool disposing)
+        {
         }
 
         private void ThrowIfFull()

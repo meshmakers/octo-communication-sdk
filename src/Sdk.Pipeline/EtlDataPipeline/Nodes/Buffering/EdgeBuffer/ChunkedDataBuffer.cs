@@ -21,8 +21,7 @@ internal interface IChunkedDataBuffer<T>
 /// </summary>
 internal class ChunkedDataBuffer<T> : IDisposableChunkedDataBuffer<T>
 {
-    private readonly ILiteCollection<DataPoint<T>> _data;
-    private readonly LiteDatabase _database;
+    private readonly ReopeningLiteDatabase _database;
     private readonly ILogger<ChunkedDataBuffer<T>> _logger;
     private readonly Action _onDataReceivedCallback;
     private bool _isDisposed;
@@ -33,8 +32,9 @@ internal class ChunkedDataBuffer<T> : IDisposableChunkedDataBuffer<T>
         _logger = logger;
         Metadata = metadata;
         _onDataReceivedCallback = onDataReceivedCallback;
-        _database = dbFactory.Create(metadata.FileName);
-        _data = _database.GetCollection<DataPoint<T>>(Constants.DataCollectionName);
+        _database = new ReopeningLiteDatabase(() => dbFactory.Create(metadata.FileName), logger,
+            fileName: metadata.FileName);
+        _database.Open();
     }
 
     public ChunkMetadata Metadata { get; }
@@ -55,7 +55,7 @@ internal class ChunkedDataBuffer<T> : IDisposableChunkedDataBuffer<T>
         dataPoint.BufferedAt = DateTimeOffset.UtcNow;
 
 
-        var operationResult = _database.WithTransaction(_logger, () => _data.Insert(dataPoint));
+        var operationResult = _database.WithTransaction(_logger, database => Data(database).Insert(dataPoint));
 
         if (!operationResult.Success)
         {
@@ -84,7 +84,7 @@ internal class ChunkedDataBuffer<T> : IDisposableChunkedDataBuffer<T>
 
         dataPoints.ForEach(x => x.BufferedAt = now);
 
-        var operationResult = _database.WithTransaction(_logger, () => _data.InsertBulk(dataPoints));
+        var operationResult = _database.WithTransaction(_logger, database => Data(database).InsertBulk(dataPoints));
 
 
         if (!operationResult.Success)
@@ -106,7 +106,13 @@ internal class ChunkedDataBuffer<T> : IDisposableChunkedDataBuffer<T>
     {
         EnsureState(ChunkedDataBufferState.Closed);
 
-        return _data.Find(Query.All("Id"));
+        // Read while the caller enumerates, not at once: a chunk can be large. Only the caller works with a closed chunk.
+        return _database.Execute(database => Data(database).Find(Query.All("Id")));
+    }
+
+    private static ILiteCollection<DataPoint<T>> Data(LiteDatabase database)
+    {
+        return database.GetCollection<DataPoint<T>>(Constants.DataCollectionName);
     }
 
     public void Dispose()

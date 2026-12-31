@@ -7,6 +7,16 @@ collect under `Unreleased` until the next communication release train.
 
 ### Fixed
 
+- AB#11896: an adapter goes on after a full disk. Before, a failed write of the edge buffer (`BufferData@1`) could end the
+  process later, although the disk had space again, and the durable entry store refused every write until a restart. The
+  database is now given up after an I/O error and opened again on the next call; what was stored before is kept. A flush
+  that fails on a full disk leaves its chunk open for further data. A data point that the edge buffer could not write is
+  still dropped with an error in the log. Each time a database is given up, a warning is logged. When LiteDB
+  leaves a file open after the failure, the adapter forces a garbage collection to close it, at most once per 10 seconds;
+  writes work about 10 seconds after the disk has space again at the latest, or about 20 seconds when several local
+  databases failed. Deleting a chunk now also
+  deletes the LiteDB log file that a full disk can leave beside it.
+
 - AB#11899: a run that worked is no longer reported as failed with `execution '...' not found` when many runs of its
   pipeline end at the same time. The registration kept ten runs and dropped the oldest ended one, also when its caller had
   not fetched its end yet; an HTTP caller or a caller that waits for the result got an error for it. An ended run is now
