@@ -7,6 +7,13 @@ collect under `Unreleased` until the next communication release train.
 
 ### Fixed
 
+- AB#11912: two edge buffers in one process no longer lose data points right after the start. LiteDB maps a stored type
+  on its first use, and a second thread could use that mapping while it was incomplete: a data point was then stored
+  without its data or with a wrong key, and its whole chunk could not be sent. The edge buffer now maps its types
+  completely before it opens a database, in a mapper of its own. An adapter has one buffer; no loss was measured there.
+  The file format is unchanged and existing buffer files are read as before, but a chunk that was already damaged this way
+  is not repaired.
+
 - AB#11896: an adapter goes on after a full disk. Before, a failed write of the edge buffer (`BufferData@1`) could end the
   process later, although the disk had space again, and the durable entry store refused every write until a restart. The
   database is now given up after an I/O error and opened again on the next call; what was stored before is kept. A flush

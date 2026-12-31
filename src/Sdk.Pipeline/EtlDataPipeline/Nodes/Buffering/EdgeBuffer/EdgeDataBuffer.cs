@@ -96,7 +96,7 @@ internal class EdgeDataBuffer<T> : IEdgeDataBuffer<T>, IDisposable
         {
             _metadataDatabase = new ReopeningLiteDatabase(() =>
             {
-                var database = dbFactory.Create(metaDataPath);
+                var database = dbFactory.Create(metaDataPath, EdgeBufferMapper<T>.Instance);
                 database.UtcDate = true;
                 return database;
             }, _logger, fileName: metaDataPath);

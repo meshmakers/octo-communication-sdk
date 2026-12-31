@@ -78,7 +78,7 @@ internal sealed class MemoryStorage : IStorage, ILiteDBFactory
 
     public ILiteDBFactory Factory => this;
 
-    public LiteDbDurableEntryStore OpenStore() => new(() => Create("entries.db"));
+    public LiteDbDurableEntryStore OpenStore() => new(() => Create("entries.db", BsonMapper.Global));
 
     public void Fill(int freePages = 0) => SetFreeBytes(freePages * 4096L);
 
@@ -90,10 +90,10 @@ internal sealed class MemoryStorage : IStorage, ILiteDBFactory
         Free();
     }
 
-    public LiteDatabase Create(string fileName)
+    public LiteDatabase Create(string fileName, BsonMapper mapper)
     {
         var file = _files.GetOrAdd(fileName, _ => (new FileInMemory(this), new FileInMemory(this)));
-        return new LiteDatabase(file.Data, null, file.Log);
+        return new LiteDatabase(file.Data, mapper, file.Log);
     }
 
     public void Delete(string fileName) => _files.TryRemove(fileName, out _);
