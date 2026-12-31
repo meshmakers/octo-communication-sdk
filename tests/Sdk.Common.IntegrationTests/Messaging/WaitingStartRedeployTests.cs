@@ -303,22 +303,23 @@ public sealed class WaitingStartRedeployTests(RabbitMqFixture broker, ITestOutpu
     [InlineData("Wait")]
     public async Task RedeploysWithoutAPauseWhileEventsArrive_EachEventRunsOnce(string? whenBusy)
     {
-        const int events = 200;
         await using var adapter = await StartAdapterAsync();
         adapter.Records.RunDuration = TimeSpan.FromMilliseconds(5);
         await adapter.DeployAsync(EventTrigger, whenBusy);
+        using var enough = new CancellationTokenSource();
+        var sending = SendEventsAsync(adapter, 5000, enough.Token);
 
-        var sending = SendEventsAsync(adapter, events);
-        var redeploys = 0;
-        for (; !sending.IsCompleted; redeploys++)
+        var durations = new List<TimeSpan>();
+        for (var i = 0; i < 10; i++)
         {
-            await adapter.DeployAsync(EventTrigger, whenBusy);
+            durations.Add(await adapter.DeployAsync(EventTrigger, whenBusy));
         }
 
-        await sending;
+        await enough.CancelAsync();
+        var events = await sending;
         await UntilAsync(async () => adapter.Records.Runs.Count >= events && await QueueAsync() == (0, 0), "all events run");
-        output.WriteLine($"{redeploys} redeploys, sent back {adapter.Records.SentBack} time(s)");
-        Assert.True(redeploys > 3);
+        output.WriteLine(
+            $"{events} events, sent back {adapter.Records.SentBack} time(s), redeploys took {string.Join(", ", durations.Select(d => $"{d.TotalMilliseconds:F0}"))} ms");
         AssertEachRanOnce(adapter, events);
     }
 
@@ -331,7 +332,7 @@ public sealed class WaitingStartRedeployTests(RabbitMqFixture broker, ITestOutpu
         const int events = 100;
         await using var adapter = await StartAdapterAsync();
         await adapter.DeployAsync(EventTrigger, null);
-        var sending = SendEventsAsync(adapter, events);
+        var sending = SendEventsAsync(adapter, events, Ct);
         await UntilAsync(() => Task.FromResult(adapter.Records.Runs.Count > 10), "the first events run");
 
         await adapter.UndeployAsync();
@@ -346,13 +347,16 @@ public sealed class WaitingStartRedeployTests(RabbitMqFixture broker, ITestOutpu
         AssertEachRanOnce(adapter, events);
     }
 
-    private async Task SendEventsAsync(PipelineAdapterHarness adapter, int count)
+    private async Task<int> SendEventsAsync(PipelineAdapterHarness adapter, int most, CancellationToken enough)
     {
-        for (var i = 0; i < count; i++)
+        var sent = 0;
+        while (sent < most && !enough.IsCancellationRequested)
         {
-            await SendEventAsync(adapter, $"E{i}");
+            await SendEventAsync(adapter, $"E{sent++}");
             await Task.Delay(10, Ct);
         }
+
+        return sent;
     }
 
     private static void AssertEachRanOnce(PipelineAdapterHarness adapter, int events)
