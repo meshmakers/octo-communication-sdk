@@ -2,6 +2,8 @@ using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using LiteDB;
 using Meshmakers.Octo.Sdk.Common.EtlDataPipeline.Nodes.Buffering;
+using Meshmakers.Octo.Sdk.Common.EtlDataPipeline.Nodes.Buffering.EdgeBuffer;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
 namespace Meshmakers.Octo.Sdk.Common.EtlDataPipeline.Nodes.DurableEntries;
@@ -50,12 +52,10 @@ internal sealed partial class LiteDbDurableEntryStore : IDurableEntryStore, IDis
     private const string ValueField = "value";
     private const string SequenceField = "seq";
 
-    private readonly Func<LiteDatabase> _open;
-    private readonly Lock _writeLock = new();
-    private LiteDatabase? _database;
-    private bool _disposed;
+    private readonly ReopeningLiteDatabase _database;
 
-    public LiteDbDurableEntryStore(IOptions<DurableEntryStoreOptions> options)
+    public LiteDbDurableEntryStore(IOptions<DurableEntryStoreOptions> options,
+        ILogger<LiteDbDurableEntryStore>? logger = null)
     {
         var filePath = options.Value.FilePath;
         if (string.IsNullOrWhiteSpace(filePath))
@@ -65,7 +65,7 @@ internal sealed partial class LiteDbDurableEntryStore : IDurableEntryStore, IDis
                 nameof(options));
         }
 
-        _open = () => Open(filePath);
+        _database = new ReopeningLiteDatabase(() => Open(filePath), logger);
     }
 
     /// <summary>
@@ -73,7 +73,7 @@ internal sealed partial class LiteDbDurableEntryStore : IDurableEntryStore, IDis
     /// </summary>
     internal LiteDbDurableEntryStore(Func<LiteDatabase> open)
     {
-        _open = open;
+        _database = new ReopeningLiteDatabase(open);
     }
 
     public void Put(string area, string key, JsonNode? value)
@@ -109,7 +109,7 @@ internal sealed partial class LiteDbDurableEntryStore : IDurableEntryStore, IDis
     {
         ValidateArea(area);
         ValidateKey(key);
-        var document = Database().GetCollection(area).FindById(new BsonValue(key));
+        var document = _database.Execute(database => database.GetCollection(area).FindById(new BsonValue(key)));
         if (document is null)
         {
             value = null;
@@ -125,11 +125,11 @@ internal sealed partial class LiteDbDurableEntryStore : IDurableEntryStore, IDis
         ValidateArea(area);
         ArgumentOutOfRangeException.ThrowIfLessThan(maxCount, 1);
 
-        var collection = Database().GetCollection(area);
-        return collection.Query()
+        var documents = _database.Execute(database => database.GetCollection(area).Query()
             .OrderBy(BsonExpression.Create("$." + SequenceField))
             .Limit(maxCount)
-            .ToList()
+            .ToList());
+        return documents
             .Select(document => new DurableEntry(area, document["_id"].AsString,
                 LiteDbBsonConverter.FromBson(document[ValueField])))
             .ToList();
@@ -140,9 +140,8 @@ internal sealed partial class LiteDbDurableEntryStore : IDurableEntryStore, IDis
         ValidateArea(area);
         ValidateKey(key);
 
-        var deleted = false;
-        Write(database => deleted = database.GetCollection(area).Delete(new BsonValue(key)));
-        return deleted;
+        return _database.ExecuteInTransaction(database => database.GetCollection(area).Delete(new BsonValue(key)),
+            checkpoint: true);
     }
 
     public void CheckWritable()
@@ -157,72 +156,16 @@ internal sealed partial class LiteDbDurableEntryStore : IDurableEntryStore, IDis
 
     public void Dispose()
     {
-        lock (_writeLock)
-        {
-            if (_disposed)
-            {
-                return;
-            }
-
-            _disposed = true;
-            _database?.Dispose();
-            _database = null;
-        }
+        _database.Dispose();
     }
 
-    /// <summary>
-    ///     Returns the open database and opens it on first use. The database is kept only once it opened: a failed open
-    ///     (the volume not mounted yet, the file still locked by the previous process) is thrown to this caller and
-    ///     tried again on the next call, so the store and its readiness recover without a restart.
-    /// </summary>
-    private LiteDatabase Database()
-    {
-        lock (_writeLock)
-        {
-            ObjectDisposedException.ThrowIf(_disposed, this);
-            return _database ??= _open();
-        }
-    }
-
-    /// <summary>
-    ///     Runs <paramref name="write" /> in one transaction, commits it and forces a checkpoint. A failure rolls the
-    ///     transaction back and is thrown.
-    /// </summary>
     private void Write(Action<LiteDatabase> write)
     {
-        lock (_writeLock)
+        _database.ExecuteInTransaction(database =>
         {
-            var database = Database();
-            if (!database.BeginTrans())
-            {
-                throw new InvalidOperationException("A durable entry transaction is already open on this thread.");
-            }
-
-            try
-            {
-                write(database);
-                database.Commit();
-            }
-            catch
-            {
-                TryRollback(database);
-                throw;
-            }
-
-            database.Checkpoint();
-        }
-    }
-
-    private static void TryRollback(LiteDatabase database)
-    {
-        try
-        {
-            database.Rollback();
-        }
-        catch (Exception)
-        {
-            // The original failure is the one the caller needs; a failed rollback leaves nothing committed either.
-        }
+            write(database);
+            return true;
+        }, checkpoint: true);
     }
 
     private static void Upsert(LiteDatabase database, string area, string key, JsonNode? value)

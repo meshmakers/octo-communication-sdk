@@ -34,15 +34,7 @@ void RunBuffer()
     Check(OnThread(() => buffer.AddDataPoint(key, Point("before"))) == 1, "write before the full disk");
 
     storage.Fill();
-    var started = Measure();
-    for (var i = 0; i < failedWrites; i++)
-    {
-        var stored = 0;
-        OnThread(() => Record(() => stored = buffer.AddDataPoint(key, Point(large))));
-        Check(stored == 0, "a write on the full disk stores nothing");
-    }
-
-    ReportGrowth(started);
+    OnThread(() => FailWrites(() => buffer.AddDataPoint(key, Point(large)) == 0));
     if (failedWrites > 1)
     {
         Check(OnThread(() => Record(() => buffer.TryCloseCurrentChunk(key, true))) != null,
@@ -100,14 +92,11 @@ void RunStore()
     OnThread(() => Put("before", 1));
 
     storage.Fill();
-    var started = Measure();
-    for (var i = 0; i < failedWrites; i++)
+    OnThread(() => FailWrites(() =>
     {
-        Check(OnThread(() => Record(() => store.Put("entries", "large", JsonValue.Create(large)))) != null,
-            "a write on the full disk throws");
-    }
-
-    ReportGrowth(started);
+        store.Put("entries", "large", JsonValue.Create(large));
+        return false;
+    }));
     Check(OnThread(() => store.TryGet("entries", "before", out _)), "read on the full disk");
     storage.Free();
     RunFinalizers();
@@ -130,19 +119,37 @@ void RunStore()
     }
 }
 
+// All on one living thread, as on a thread pool: what LiteDB keeps per thread must not pile up either.
+bool FailWrites(Func<bool> writeFails)
+{
+    var warmUp = Math.Min(10, failedWrites - 1);
+    var started = Measure();
+    for (var i = 0; i < failedWrites; i++)
+    {
+        if (i == warmUp)
+        {
+            started = Measure();
+        }
+
+        var failed = true;
+        Record(() => failed = writeFails());
+        Check(failed, "a write on the full disk stores nothing");
+    }
+
+    var ended = Measure();
+    var kilobytes = (ended.Memory - started.Memory) / 1024;
+    var handles = ended.Handles - started.Handles;
+    Console.WriteLine($"PROBE {failedWrites} failed writes: {kilobytes} KB, {handles} handles more");
+    Check(kilobytes < 5_000 && handles < 50, "failed writes keep neither memory nor file handles");
+    return true;
+}
+
 (long Memory, int Handles) Measure()
 {
     RunFinalizers();
     using var process = Process.GetCurrentProcess();
     var handles = OperatingSystem.IsLinux() ? Directory.GetFiles("/proc/self/fd").Length : process.HandleCount;
     return (GC.GetTotalMemory(true), handles);
-}
-
-void ReportGrowth((long Memory, int Handles) started)
-{
-    var (memory, handles) = Measure();
-    Console.WriteLine($"PROBE {failedWrites} failed writes: {(memory - started.Memory) / 1024} KB, " +
-                      $"{handles - started.Handles} handles more");
 }
 
 void RunFinalizers()

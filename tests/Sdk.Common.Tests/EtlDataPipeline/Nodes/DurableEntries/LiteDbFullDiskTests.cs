@@ -13,8 +13,8 @@ public class LiteDbFullDiskTests(ITestOutputHelper outputHelper)
     [Theory]
     [InlineData("buffer", 1)]
     [InlineData("store", 1)]
-    [InlineData("buffer", 200)]
-    [InlineData("store", 200)]
+    [InlineData("buffer", 1000)]
+    [InlineData("store", 1000)]
     public async Task StorageFullThenFree_ProcessGoesOn_AndNothingIsLost(string kind, int failedWrites)
     {
         await RunProbe(DotnetHost(), [ProbeAssembly(), kind, "memory", failedWrites.ToString()]);
@@ -23,8 +23,8 @@ public class LiteDbFullDiskTests(ITestOutputHelper outputHelper)
     [Theory]
     [InlineData("buffer", 1)]
     [InlineData("store", 1)]
-    [InlineData("buffer", 200)]
-    [InlineData("store", 200)]
+    [InlineData("buffer", 1000)]
+    [InlineData("store", 1000)]
     public async Task RealVolumeFullThenFree_ProcessGoesOn_AndNothingIsLost(string kind, int failedWrites)
     {
         Assert.SkipUnless(await CanMountTmpfs(), "needs Linux with unprivileged user namespaces");

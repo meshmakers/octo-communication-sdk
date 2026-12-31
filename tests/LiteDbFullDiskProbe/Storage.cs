@@ -99,6 +99,11 @@ internal sealed class MemoryStorage : IStorage, ILiteDBFactory
             base.SetLength(value);
         }
 
+        // LiteDB closes its streams with the database; what they hold stays, as it does in a file.
+        protected override void Dispose(bool disposing)
+        {
+        }
+
         private void ThrowIfFull()
         {
             if (storage._isFull)
