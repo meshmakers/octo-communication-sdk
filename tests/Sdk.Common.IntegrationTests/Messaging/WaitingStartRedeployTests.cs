@@ -295,6 +295,73 @@ public sealed class WaitingStartRedeployTests(RabbitMqFixture broker, ITestOutpu
         Assert.Equal(1, adapter.Records.MostActiveAtOnce);
     }
 
+    /// <summary>
+    ///     AB#11890: an event that arrived in the moment of a redeploy was acknowledged and never ran.
+    /// </summary>
+    [Theory]
+    [InlineData(null)]
+    [InlineData("Wait")]
+    public async Task RedeploysWithoutAPauseWhileEventsArrive_EachEventRunsOnce(string? whenBusy)
+    {
+        const int events = 200;
+        await using var adapter = await StartAdapterAsync();
+        adapter.Records.RunDuration = TimeSpan.FromMilliseconds(5);
+        await adapter.DeployAsync(EventTrigger, whenBusy);
+
+        var sending = SendEventsAsync(adapter, events);
+        var redeploys = 0;
+        for (; !sending.IsCompleted; redeploys++)
+        {
+            await adapter.DeployAsync(EventTrigger, whenBusy);
+        }
+
+        await sending;
+        await UntilAsync(async () => adapter.Records.Runs.Count >= events && await QueueAsync() == (0, 0), "all events run");
+        output.WriteLine($"{redeploys} redeploys, sent back {adapter.Records.SentBack} time(s)");
+        Assert.True(redeploys > 3);
+        AssertEachRanOnce(adapter, events);
+    }
+
+    /// <summary>
+    ///     AB#11890: the pipeline is removed while events arrive. What it did not run any more waits for the next deployment.
+    /// </summary>
+    [Fact]
+    public async Task UndeployWhileEventsArrive_TheRestStaysInTheQueueAndRunsOnceAfterTheNextDeployment()
+    {
+        const int events = 100;
+        await using var adapter = await StartAdapterAsync();
+        await adapter.DeployAsync(EventTrigger, null);
+        var sending = SendEventsAsync(adapter, events);
+        await UntilAsync(() => Task.FromResult(adapter.Records.Runs.Count > 10), "the first events run");
+
+        await adapter.UndeployAsync();
+        await sending;
+        var ran = adapter.Records.Runs.Count;
+        await UntilAsync(async () => await QueueAsync() == (events - ran, 0), "all others are in the queue");
+        Assert.InRange(ran, 1, events - 1);
+
+        await adapter.DeployAsync(EventTrigger, null);
+        await UntilAsync(async () => adapter.Records.Runs.Count >= events && await QueueAsync() == (0, 0), "all events run");
+        output.WriteLine($"{ran} ran before the removal, sent back {adapter.Records.SentBack} time(s)");
+        AssertEachRanOnce(adapter, events);
+    }
+
+    private async Task SendEventsAsync(PipelineAdapterHarness adapter, int count)
+    {
+        for (var i = 0; i < count; i++)
+        {
+            await SendEventAsync(adapter, $"E{i}");
+            await Task.Delay(10, Ct);
+        }
+    }
+
+    private static void AssertEachRanOnce(PipelineAdapterHarness adapter, int events)
+    {
+        Assert.Equal(Enumerable.Range(0, events).Select(i => $"\"E{i}\"").Order(),
+            adapter.Records.Runs.Select(r => r.Value).Order());
+        Assert.Empty(adapter.Records.Failures);
+    }
+
     private string QueueName =>
         PipelineDataEventAddresses.QueueName(PipelineAdapterHarness.TenantId, _ids.Pipeline.RtId);
 

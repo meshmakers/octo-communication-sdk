@@ -40,8 +40,8 @@ public record PipelineRegistration(
     private readonly TaskCompletionSource _triggersStopping = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
     /// <summary>
-    /// Completes when the triggers begin to stop: the pipeline is deployed again or removed. The registration is out of
-    /// the registry by then.
+    /// Completes when the triggers begin to stop: the pipeline is deployed again or removed. The registration leaves the
+    /// registry only after they have stopped.
     /// </summary>
     internal Task TriggersStopping => _triggersStopping.Task;
 
@@ -303,7 +303,7 @@ public record PipelineRegistration(
                 // never started waits for the endpoint's ready state forever; the unregister then
                 // held the registry lock indefinitely and every later registration deadlocked on
                 // it. The abandoned stop keeps running in the background - the registration is
-                // already removed from the registry either way, and surfacing the timeout through
+                // removed from the registry either way, and surfacing the timeout through
                 // the existing failure collection is strictly better than never returning.
                 await triggerTuple.Item1.StopAsync(triggerTuple.Item2).WaitAsync(TriggerStopTimeout);
             }

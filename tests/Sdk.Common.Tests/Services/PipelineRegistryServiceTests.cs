@@ -542,14 +542,8 @@ public class PipelineRegistryServiceTests
 
         var hangingUnregister = _service.UnregisterPipelineAsync(tenantId, pipelineConfig.PipelineRtEntityId);
 
-        // The core unregister removes the registration BEFORE stopping the trigger nodes, so an
-        // observed removal guarantees the unregister is inside the hanging stop and holds the lock.
-        var deadline = DateTime.UtcNow.AddSeconds(5);
-        while (_service.IsRegistered(tenantId, pipelineConfig.PipelineRtEntityId) && DateTime.UtcNow < deadline)
-        {
-            await Task.Delay(10, TestContext.Current.CancellationToken);
-        }
-        Assert.False(_service.IsRegistered(tenantId, pipelineConfig.PipelineRtEntityId));
+        // From here on the unregister is inside the hanging stop and holds the lock.
+        await registration.TriggersStopping.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
 
         var ex = await Assert.ThrowsAsync<TimeoutException>(() => _service.UnregisterAllPipelinesAsync(tenantId));
         Assert.Contains("pipeline registry lock", ex.Message);
@@ -748,7 +742,6 @@ public class PipelineRegistryServiceTests
         var update = _service.UpdatePipelinesAsync(tenantId, changed, []);
         await stopEntered.Task.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
         Assert.True(_service.IsUpdating);
-        Assert.Contains(old, c => !_service.IsRegistered(tenantId, c.PipelineRtEntityId));
 
         releaseStop.SetResult();
         Assert.True(await update);
@@ -757,7 +750,7 @@ public class PipelineRegistryServiceTests
     }
 
     /// <summary>
-    /// AB#11359: the first of two changed pipelines still stops, so the second one is registered with its old definition.
+    /// AB#11359: the first of two changed pipelines still stops, so both are registered with their old definition.
     /// </summary>
     [Theory]
     [InlineData(true)]
@@ -791,7 +784,7 @@ public class PipelineRegistryServiceTests
         var update = _service.UpdatePipelinesAsync(tenantId, target, []);
         await stopEntered.Task.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
 
-        Assert.Single(old, c => _service.IsRegistered(tenantId, c.PipelineRtEntityId));
+        Assert.All(old, c => Assert.True(_service.IsRegistered(tenantId, c.PipelineRtEntityId)));
         Assert.All(old, c => Assert.Null(ForStart(tenantId, c)));
         Assert.NotNull(ForStart(tenantId, unchanged));
 
@@ -800,6 +793,48 @@ public class PipelineRegistryServiceTests
         var after = old.Select(c => ForStart(tenantId, c)).ToArray();
         Assert.All(after.Zip(before), p => Assert.NotSame(p.Second, p.First));
         Assert.All(after, r => Assert.Equal(isChangeNotRemoval, r != null));
+    }
+
+    /// <summary>
+    /// AB#11890: only until its triggers have stopped, also when the stop fails.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task UnregisterPipelineAsync_IsRegisteredUntilItsTriggersHaveStopped(bool stopFails)
+    {
+        var tenantId = _faker.Random.Guid().ToString();
+        var pipeline = CreateTestPipelineConfiguration();
+        A.CallTo(() => _configurationSerializer.DeserializeAsync(A<string>._)).Returns(CreateTestNodeDefinitionRoot());
+        var triggerNode = SetupTriggerNodeMocks();
+        await _service.RegisterPipelineAsync(tenantId, pipeline);
+        var wasRegistered = false;
+        A.CallTo(() => triggerNode.StopAsync(A<ITriggerContext>._)).ReturnsLazily(_ =>
+        {
+            wasRegistered = _service.IsRegistered(tenantId, pipeline.PipelineRtEntityId);
+            return stopFails ? Task.FromException(new InvalidOperationException("broken")) : Task.CompletedTask;
+        });
+
+        var failure = await Record.ExceptionAsync(() =>
+            _service.UnregisterPipelineAsync(tenantId, pipeline.PipelineRtEntityId));
+
+        Assert.Equal(stopFails, failure != null);
+        Assert.True(wasRegistered);
+        Assert.False(_service.IsRegistered(tenantId, pipeline.PipelineRtEntityId));
+    }
+
+    [Fact]
+    public async Task RegisterPipelineAsync_TriggerDoesNotStart_IsNotRegistered()
+    {
+        var tenantId = _faker.Random.Guid().ToString();
+        var pipeline = CreateTestPipelineConfiguration();
+        A.CallTo(() => _configurationSerializer.DeserializeAsync(A<string>._)).Returns(CreateTestNodeDefinitionRoot());
+        var triggerNode = SetupTriggerNodeMocks();
+        A.CallTo(() => triggerNode.StartAsync(A<ITriggerContext>._)).ThrowsAsync(new InvalidOperationException("broken"));
+
+        await Assert.ThrowsAnyAsync<Exception>(() => _service.RegisterPipelineAsync(tenantId, pipeline));
+
+        Assert.False(_service.IsRegistered(tenantId, pipeline.PipelineRtEntityId));
     }
 
     [Fact]

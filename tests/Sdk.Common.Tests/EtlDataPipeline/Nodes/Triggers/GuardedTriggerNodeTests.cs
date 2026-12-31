@@ -136,6 +136,65 @@ public class GuardedTriggerNodeTests
             .MustHaveHappenedOnceExactly();
     }
 
+    /// <summary>
+    ///     AB#11890: nothing of it ran, so it must not be acknowledged as if it had.
+    /// </summary>
+    [Fact]
+    public async Task Event_WithoutTheSetting_MeetsNoRegistration_IsSentBackBeforeItIsAcknowledged()
+    {
+        await StartEventTriggerAsync(null);
+        FailEveryStart(new PipelineNotRegisteredException("Tenant", Pipeline));
+        var confirm = new TaskCompletionSource();
+        var message = Event();
+        A.CallTo(() => _hub.SendAsync(PipelineDataEventAddresses.QueueAddress("Tenant", Pipeline.RtId), message,
+            A<CancellationToken?>._)).Returns(Task.FromResult<Task>(confirm.Task));
+
+        var handling = _defaultConsumer!(message);
+        await Task.Delay(500, TestContext.Current.CancellationToken);
+        Assert.False(handling.IsCompleted);
+
+        confirm.SetResult();
+        await handling.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        A.CallTo(() => _hub.SendAsync(A<Uri>._, A<PipelineDataReceived>._, A<CancellationToken?>._))
+            .MustHaveHappenedOnceExactly();
+    }
+
+    /// <summary>
+    ///     It ends in the error queue and in the history. A retry of the event hub must not run what was reported as not run.
+    /// </summary>
+    [Fact]
+    public async Task Event_WithoutTheSetting_CannotBeSentBack_IsReportedOnceAndDoesNotRunLater()
+    {
+        await StartEventTriggerAsync(null);
+        FailEveryStart(new PipelineNotRegisteredException("Tenant", Pipeline));
+        A.CallTo(() => _hub.SendAsync(A<Uri>._, A<PipelineDataReceived>._, A<CancellationToken?>._))
+            .Returns(Task.FromResult(Task.FromException(new InvalidOperationException("refused"))));
+        var message = Event();
+
+        for (var i = 0; i < 4; i++)
+        {
+            await Assert.ThrowsAsync<PipelineExecutionException>(() => _defaultConsumer!(message));
+        }
+
+        Assert.Single(_starts);
+        A.CallTo(() => _starter.ReportNotStartedAsync(_context, A<ExecutePipelineOptions>._, A<Guid>._, A<Exception>._))
+            .MustHaveHappenedOnceExactly();
+    }
+
+    /// <summary>
+    ///     Its run began, so sending the event back would run it twice.
+    /// </summary>
+    [Fact]
+    public async Task Event_WithoutTheSetting_RunFails_IsAcknowledgedAndNotSentBack()
+    {
+        await StartEventTriggerAsync(null);
+        FailEveryStart(PipelineExecutionException.PipelineNotFound("Tenant", Pipeline));
+
+        await _defaultConsumer!(Event());
+
+        A.CallTo(_hub).MustNotHaveHappened();
+    }
+
     [Fact]
     public async Task Event_ArrivesAfterTheStop_StartsWithACancelledTokenSoThatItGoesBack()
     {
@@ -204,11 +263,16 @@ public class GuardedTriggerNodeTests
             PipelineRunRefusal.WaitTimeout => PipelineRunRefusedException.WaitTimeout(request, active),
             _ => PipelineRunRefusedException.WaitCancelled(request)
         };
+        FailEveryStart(exception);
+        return exception;
+    }
+
+    private void FailEveryStart(Exception exception)
+    {
         A.CallTo(() => _context.ExecuteAsync(A<ExecutePipelineOptions>._, A<object?>._))
             .Invokes((ExecutePipelineOptions options, object? _) => _starts.Add(options)).ThrowsAsync(exception);
         A.CallTo(() => _context.StartExecutePipelineAsync(A<ExecutePipelineOptions>._, A<object?>._))
             .Invokes((ExecutePipelineOptions options, object? _) => _starts.Add(options)).ThrowsAsync(exception);
-        return exception;
     }
 
     private async Task<FromPipelineDataEventNode> StartEventTriggerAsync(PipelineRunBusyBehavior? whenBusy)

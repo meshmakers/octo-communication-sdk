@@ -71,16 +71,17 @@ internal sealed class PipelineAdapterHarness : IAsyncDisposable
     /// <summary>
     ///     Deploys the pipeline anew, as a changed definition from the controller does.
     /// </summary>
+    /// <param name="trigger">The type of its trigger</param>
+    /// <param name="whenBusy">Null for a trigger without the concurrency setting</param>
     /// <returns>How long it took</returns>
-    public async Task<TimeSpan> DeployAsync(string trigger, string whenBusy = "Wait")
+    public async Task<TimeSpan> DeployAsync(string trigger, string? whenBusy = "Wait")
     {
+        var concurrency = whenBusy == null ? "" : $"concurrency: {{ group: {Group}, whenBusy: {whenBusy} }}";
         var definition = $"""
                           triggers:
                             - type: {trigger}@1
                               description: revision {++_revision}
-                              concurrency:
-                                group: {Group}
-                                whenBusy: {whenBusy}
+                              {concurrency}
                           transformations: []
                           """;
         var errors = new List<DeploymentUpdateErrorMessageDto>();

@@ -7,6 +7,12 @@ collect under `Unreleased` until the next communication release train.
 
 ### Fixed
 
+- AB#11890: a pipeline data event that arrives while its pipeline is deployed again is no longer acknowledged without a
+  run. The registry now stops the triggers of a pipeline before it removes the pipeline, and registers the new one before
+  its triggers start, so what a trigger accepts in between runs with the old or the new definition. An event that meets no
+  pipeline all the same goes back to its queue. If the broker does not confirm that, a failed execution is reported and
+  the event ends in the error queue. HTTP requests and manual runs that arrive in that moment run as well.
+
 - AB#11885: a run whose pipeline is deployed again or removed while it works ends properly. It now keeps the registration it
   was started with until its end; before, the end looked for the pipeline in the registry, the HTTP caller got an empty 200
   or an error, and the execution stayed `Running`. A trigger context of an adapter's own uses `KeepRegistrationOfRun`,

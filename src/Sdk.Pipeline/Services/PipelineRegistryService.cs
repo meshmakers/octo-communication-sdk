@@ -242,6 +242,9 @@ public sealed class PipelineRegistryService(
             pipelineConfiguration.IsDebuggingEnabled, configurationRoot, globalConfiguration,
             new Dictionary<string, object?>());
 
+        // Before its triggers start: an event that waited in the queue arrives as soon as its trigger listens (AB#11890).
+        _pipelineRegistrationsById[byIdKey] = pipelineRegistration;
+
         // Start trigger nodes - except on a pool member, where work arrives only through the lease
         // (AB#5863 / AB#5828). See IsPoolMemberProcess.
         if (IsPoolMemberProcess())
@@ -252,10 +255,17 @@ public sealed class PipelineRegistryService(
         }
         else
         {
-            await pipelineRegistration.StartTriggerPipelineNodesAsync(serviceProvider);
+            try
+            {
+                await pipelineRegistration.StartTriggerPipelineNodesAsync(serviceProvider);
+            }
+            catch
+            {
+                _pipelineRegistrationsById.TryRemove(byIdKey, out _);
+                throw;
+            }
         }
 
-        _pipelineRegistrationsById[byIdKey] = pipelineRegistration;
         _pipelineConfigurationsById[byIdKey] = pipelineConfiguration;
         var list = _pipelineRegistrationsByDataFlowId.GetOrAdd(
             CreateDataFlowIdKey(tenantId, pipelineConfiguration.DataFlowRtId),
@@ -330,10 +340,32 @@ public sealed class PipelineRegistryService(
         }
     }
 
+    /// <summary>
+    /// Stops the triggers of the pipeline and removes it afterwards, also when a trigger failed to stop. What a trigger
+    /// still accepts while it stops, for example an event the broker had delivered already, thus runs with the old
+    /// definition; the other way round it met no pipeline and was lost (AB#11890). Runs under the concurrency setting are
+    /// held back by <see cref="BeginChange" /> meanwhile.
+    /// </summary>
     private async Task UnregisterPipelineCoreAsync(string tenantId, RtEntityId pipelineRtEntityId)
     {
         var byIdKey = CreateByIdKey(tenantId, pipelineRtEntityId);
         MarkChanged();
+        try
+        {
+            if (_pipelineRegistrationsById.TryGetValue(byIdKey, out var registration))
+            {
+                await registration.StopTriggerPipelineNodesAsync();
+            }
+        }
+        finally
+        {
+            RemoveRegistration(tenantId, byIdKey);
+            MarkChanged();
+        }
+    }
+
+    private void RemoveRegistration(string tenantId, Tuple<string, RtEntityId> byIdKey)
+    {
         _failedRegistrations.TryRemove(byIdKey, out _);
         _pipelineConfigurationsById.TryRemove(byIdKey, out _);
         if (_pipelineRegistrationsById.TryRemove(byIdKey, out var pipelineExecutionItem))
@@ -347,8 +379,6 @@ public sealed class PipelineRegistryService(
                     _pipelineRegistrationsByDataFlowId.TryRemove(dataPipelineIdKey, out _);
                 }
             }
-
-            await pipelineExecutionItem.StopTriggerPipelineNodesAsync();
         }
     }
 

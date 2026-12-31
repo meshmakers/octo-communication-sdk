@@ -12,7 +12,7 @@ namespace Meshmakers.Octo.Sdk.Common.Services;
 /// </summary>
 /// <param name="pipelineExecutionId">The execution id of the run</param>
 /// <param name="slot">What the run occupies until its end</param>
-/// <param name="registration">The registration to run with; null without the setting, the run then takes the current one</param>
+/// <param name="registration">The registration to run with; null for a dry run, which takes the current one</param>
 public delegate Task PipelineRunStart(Guid pipelineExecutionId, IPipelineRunSlot slot, PipelineRegistration? registration);
 
 /// <summary>
@@ -29,8 +29,8 @@ public interface IPipelineRunStarter
     /// <param name="startRun">
     ///     Starts the run with the given execution id and returns as soon as it runs. It owns the slot from then on: the task
     ///     of the run disposes it as its last step, so that nobody sees the run ended while it still holds its slot. If it
-    ///     throws, the slot is released here. A run under the setting gets the registration it has to use, and must not look
-    ///     for it again: the next update may have begun.
+    ///     throws, the slot is released here. The run gets the registration it has to use, and must not look for it again: the
+    ///     next update may have begun.
     /// </param>
     /// <returns>The execution id</returns>
     /// <exception cref="PipelineRunRefusedException">The run was not started</exception>
@@ -381,7 +381,7 @@ internal sealed class PipelineRunStarter(
         try
         {
             var registration = request.Policy.Mode == PipelineRunMode.Parallel
-                ? null
+                ? GetRegistration(context)
                 : await WaitForRegistrationAsync(context, options, request, startedAt, cancellationToken)
                     .ConfigureAwait(false);
             await startRun(request.PipelineExecutionId, slot, registration).ConfigureAwait(false);
@@ -391,6 +391,18 @@ internal sealed class PipelineRunStarter(
             slot.Dispose();
             throw;
         }
+    }
+
+    /// <summary>
+    ///     Without the setting a start takes what is registered now, also during an update. Its own exception tells the
+    ///     trigger that nothing ran.
+    /// </summary>
+    private PipelineRegistration GetRegistration(ITriggerContext context)
+    {
+        return serviceProvider.GetRequiredService<IPipelineRegistryService>()
+            .TryGetPipelineRegistration(context.TenantId, context.PipelineRtEntityId, out var registration)
+            ? registration
+            : throw new PipelineNotRegisteredException(context.TenantId, context.PipelineRtEntityId);
     }
 
     /// <summary>

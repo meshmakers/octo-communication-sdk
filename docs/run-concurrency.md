@@ -112,6 +112,27 @@ exception after 1, 5 and 15 seconds, and the refused run would start after all.
 when no active run is in the way). Any other failure stays a 500. A caller who disconnects leaves the line
 (`TriggerCallerContext.RequestAborted`); a run that has begun goes on.
 
+## The order of a deployment
+
+`PipelineRegistryService` stops the triggers of a changed or removed pipeline **first** and takes it out of the registry
+**afterwards**; the new one is registered **before** its triggers start (AB#11890). A trigger can accept a start until its
+stop has ended, for example an event the broker had delivered already. Without the setting such a start runs with the old
+definition; the other way round it met no pipeline and was lost. For every trigger this means:
+
+- **Pipeline data event**: the stop of the endpoint waits for the accepted events, at most 30 seconds. Events that are still
+  in the queue wait there for the next deployment, also when the pipeline was removed for good.
+- **HTTP request**: the route is gone as soon as its trigger stops, so a request gets a 404 until the new route is there. A
+  request that was let in before runs. Only one that reaches its start after the pipeline has left the registry gets a 500.
+- **Manual run and awaited command**: what the endpoint has accepted runs, and its caller gets the real answer.
+- **Cron tick**: an accepted tick runs, one at a time as always.
+- **A trigger that fails to stop or needs longer than 30 seconds**: the pipeline leaves the registry all the same and the
+  deployment goes on. A run that has begun goes on with its old definition. An event that such an endpoint takes later runs
+  with the new definition; if none is registered, it goes back to its queue after a short pause.
+
+`PipelineRunStarter` signals a start that met no registration with `PipelineNotRegisteredException`: nothing ran, so the
+trigger may repeat it. `FromPipelineDataEvent@1` sends the event back to its queue, as it does with a waiting event (below).
+When the broker does not confirm that, a failed execution is reported and the event ends in the error queue.
+
 ## Waiting starts and a new deployment
 
 **No guarded run starts while an update changes its pipeline.** The registry decides under one lock
@@ -122,7 +143,10 @@ update that leaves the pipeline as it is does not hold its starts back. Limits: 
 `Reject`, 20 minutes for a noted `Coalesce` run; after that the start is refused with `PIPELINE_RUN_WAIT_TIMEOUT`.
 
 Exception: a start whose caller waits for its result (`CallingPipeline`) takes the registration that is there. It belongs to a
-run that works already, and the update may wait for the end of that run.
+run that works already, and the update may wait for the end of that run. It still waits when its group is busy: if the outer
+run has no setting and an HTTP start of the same group arrives during the update before the awaited one, the three wait for
+each other until the stop of the triggers gives up after 30 seconds; the outer run then fails with
+`PIPELINE_RUN_WAIT_CANCELLED`.
 
 **HTTP requests and ticks of the cron trigger keep their place.** The trigger sets `ExecutePipelineOptions.IsSameTrigger`; the starter then follows the
 pipeline across deployments, compares the new definition when its update has ended and again before the run starts:

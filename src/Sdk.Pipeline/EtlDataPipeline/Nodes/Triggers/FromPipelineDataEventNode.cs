@@ -54,7 +54,8 @@ internal class FromPipelineDataEventNode(
     private static readonly TimeSpan SendBackRetryDelay = TimeSpan.FromMilliseconds(500);
 
     /// <summary>
-    /// Pause before an event goes back that arrived after the stop began, so that it does not circle at full speed.
+    /// Pause before an event goes back that arrived after the stop began or met no registration, so that it does not circle
+    /// at full speed.
     /// </summary>
     private static readonly TimeSpan StoppingPause = TimeSpan.FromMilliseconds(100);
 
@@ -157,6 +158,12 @@ internal class FromPipelineDataEventNode(
             return;
         }
 
+        if (_notSentBack.ContainsKey(message))
+        {
+            // A retry of the event hub after SendBackAsync has failed. The event is reported as not run, so it must not run.
+            throw new PipelineExecutionException("The pipeline data event could not be sent back to its queue.");
+        }
+
         var options = new ExecutePipelineOptions(message.TransactionStartedDateTime)
             { ExternalReceivedDateTime = message.ExternalReceivedDateTime };
         if (isGuarded)
@@ -177,6 +184,12 @@ internal class FromPipelineDataEventNode(
         {
             await SendBackAsync(context, options, message);
         }
+        catch (PipelineNotRegisteredException)
+        {
+            // The pipeline is being deployed again or was removed: the event waits in its queue for the next deployment.
+            await Task.Delay(StoppingPause);
+            await SendBackAsync(context, options, message);
+        }
         catch (Exception ex)
         {
             context.NodeContext.PipelineRunFailure(ex, "Pipeline execution failed for pipeline data event");
@@ -193,12 +206,6 @@ internal class FromPipelineDataEventNode(
     /// </remarks>
     private async Task SendBackAsync(ITriggerContext context, ExecutePipelineOptions options, PipelineDataReceived message)
     {
-        if (_notSentBack.ContainsKey(message))
-        {
-            // A retry of the event hub after the failure below, which is reported already.
-            throw new PipelineExecutionException("The pipeline data event could not be sent back to its queue.");
-        }
-
         var address = PipelineDataEventAddresses.QueueAddress(context.TenantId, context.PipelineRtEntityId.RtId);
         using var timeout = new CancellationTokenSource(SendBackTimeout);
         while (true)
@@ -209,7 +216,7 @@ internal class FromPipelineDataEventNode(
                 // as well, because the event hub does not end a send that already waits for the confirm.
                 await distributionEventHubService.SendAsync(address, message, timeout.Token).Unwrap()
                     .WaitAsync(timeout.Token);
-                context.NodeContext.Info("The pipeline is stopping: a waiting pipeline data event was sent back to its queue");
+                context.NodeContext.Info("The pipeline is stopping: a pipeline data event that did not run was sent back to its queue");
                 return;
             }
             catch (Exception) when (!timeout.IsCancellationRequested)
@@ -220,7 +227,7 @@ internal class FromPipelineDataEventNode(
             {
                 _notSentBack.TryAdd(message, true);
                 var failure = new PipelineExecutionException(
-                    "The pipeline is stopping and a waiting pipeline data event could not be sent back to its queue: the broker did not confirm it. This start did not run. The event is kept in the error queue; it may still run if the broker has it after all.",
+                    "The pipeline is stopping and a pipeline data event that did not run could not be sent back to its queue: the broker did not confirm it. This start did not run. The event is kept in the error queue; it may still run if the broker has it after all.",
                     ex);
                 context.NodeContext.Error(failure, "Pipeline data event not sent back");
                 await pipelineRunStarter.ReportNotStartedAsync(context, options, Guid.NewGuid(), failure);
