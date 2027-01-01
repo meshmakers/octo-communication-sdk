@@ -304,6 +304,9 @@ OutputData a `SetPipelineExecutionResult@1` stored before (read in the `finally`
   `Fail@1` that repeats on the same chunk therefore holds back only that chunk, never the buffer. The
   scheduler ends the run like a completed one: it runs again after the buffer time instead of on the next
   one-second tick, and logs no error for it.
+- **Field names in buffered data:** the edge buffer gives none of them a meaning, also not `_type`, which LiteDB reads
+  itself (AB#11916); `EdgeBufferMapper` therefore converts the data. Two names that differ only in upper and lower case
+  become one field, because LiteDB compares field names without regard to case. Test: `BufferFieldNameTests`.
 
 Tests: `FailNodeTests` (node behaviour), `FailNodePipelineTests` (orchestrator, ForEach, log levels,
 execution record through `AdapterTriggerContext`), `FailNodeSchemaTests` (deploy-time validation as the
