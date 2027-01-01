@@ -14,19 +14,25 @@ namespace Meshmakers.Octo.Sdk.Common.EtlDataPipeline.Nodes.Buffering.EdgeBuffer;
 ///     of <see cref="Instance" />, which the runtime runs once while every other thread waits for it.
 ///     The settings are LiteDB's defaults, as in <see cref="BsonMapper.Global" />: files written with that mapper stay
 ///     readable.
+///     <para>
+///         The data of a pipeline is converted here and not by LiteDB, because LiteDB gives the field name <c>_type</c> a
+///         meaning of its own: a data point with such a text field could not be read back (AB#11916). The documents are
+///         the same as LiteDB's.
+///     </para>
 /// </remarks>
 internal sealed class EdgeBufferMapper<T> : BsonMapper
 {
     private readonly ConcurrentDictionary<Type, EntityMapper> _lateMappings = new();
     private readonly bool _isInitialized;
 
-    private EdgeBufferMapper()
+    private EdgeBufferMapper() : base(typeNameBinder: new NoTypeNames())
     {
         ResolveMember = EdgeBufferMapping.OnMember;
+        RegisterType(EdgeBufferMapping.ToDocument, EdgeBufferMapping.ToData);
 
         Entity<ChunkMetadata>();
         Entity<DataPoint<T>>();
-        // LiteDB also maps the type of the data itself when it reads a data point, even for a dictionary.
+        // LiteDB also maps the type of the data itself when it reads a data point, unless it is converted above.
         Entity<T>();
         _isInitialized = true;
     }
@@ -61,4 +67,35 @@ internal static class EdgeBufferMapping
     internal static Action<Type, MemberInfo>? BeforeMember { get; set; }
 
     internal static void OnMember(Type type, MemberInfo member, MemberMapper _) => BeforeMember?.Invoke(type, member);
+
+    internal static BsonValue ToDocument(Dictionary<string, BsonValue> data)
+    {
+        var document = new BsonDocument();
+        foreach (var (name, value) in data)
+        {
+            document[name] = value ?? BsonValue.Null;
+        }
+
+        return document;
+    }
+
+    /// <summary>Every field as it is stored; a stored null is read as <c>null</c>, as LiteDB does it.</summary>
+    internal static Dictionary<string, BsonValue> ToData(BsonValue document)
+    {
+        var data = new Dictionary<string, BsonValue>();
+        foreach (var (name, value) in document.AsDocument.GetElements())
+        {
+            data.Add(name, value.IsNull ? null! : value);
+        }
+
+        return data;
+    }
+}
+
+/// <summary>The buffer finds its types without names, so a name in a stored document is never used.</summary>
+internal sealed class NoTypeNames : ITypeNameBinder
+{
+    public string GetName(Type type) => DefaultTypeNameBinder.Instance.GetName(type);
+
+    public Type? GetType(string name) => null;
 }

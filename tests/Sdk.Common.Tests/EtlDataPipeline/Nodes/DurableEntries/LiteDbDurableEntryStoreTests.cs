@@ -63,6 +63,28 @@ public sealed class LiteDbDurableEntryStoreTests : IDisposable
         Assert.Equal("""{"count":3,"name":"kept"}""", read!.ToJsonString());
     }
 
+    [Theory]
+    [InlineData("_type")]
+    [InlineData("_Type")]
+    [InlineData("_TYPE")]
+    public void TextFieldNamedType_IsReadBackUnchanged(string name)
+    {
+        var json = new JsonObject
+        {
+            ["item"] = "X", [name] = "sensor",
+            ["nested"] = new JsonObject { [name] = "" }, ["list"] = new JsonArray(new JsonObject { [name] = "sensor" })
+        }.ToJsonString();
+        var first = CreateStore();
+        first.Put("entries", "k-1", JsonNode.Parse(json));
+        first.Dispose();
+
+        var second = CreateStore();
+
+        Assert.True(second.TryGet("entries", "k-1", out var read));
+        Assert.Equal(json, read!.ToJsonString());
+        Assert.Equal(json, Assert.Single(second.Read("entries", 10)).Value!.ToJsonString());
+    }
+
     [Fact]
     public void Put_SameKeyTwice_ReplacesTheEntry()
     {

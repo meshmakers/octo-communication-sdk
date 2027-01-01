@@ -31,7 +31,7 @@ public sealed class EdgeBufferMapperTests : IDisposable
     [Fact]
     public void FilesOfTheSharedMapper_AreReadAndContinued()
     {
-        CopyOldFiles();
+        OldBufferFiles.CopyTo(_folder, "EdgeBuffer");
 
         using var buffer = OpenBuffer();
         Assert.Equal(2, buffer.CountChunksByKey()[Key]);
@@ -59,7 +59,11 @@ public sealed class EdgeBufferMapperTests : IDisposable
         var point = new DataPoint<Data>
         {
             Id = 7, BufferedAt = time,
-            Data = new Data { ["text"] = " a ", ["empty"] = "", ["null"] = BsonValue.Null, ["number"] = 1.0 }
+            Data = new Data
+            {
+                ["text"] = " a ", ["empty"] = "", ["null"] = BsonValue.Null, ["missing"] = null!, ["number"] = 1.0,
+                ["_type"] = "sensor", ["_id"] = 1, ["nested"] = new BsonDocument { ["_type"] = "x" }
+            }
         };
         var metadata = new ChunkMetadata
         {
@@ -150,6 +154,16 @@ public sealed class EdgeBufferMapperTests : IDisposable
             new DataPoint<object> { Data = new Late { First = "a", Second = "b" } });
     }
 
+    [Fact]
+    public void NameOfATypeInADocument_IsNotUsed()
+    {
+        var mapper = EdgeBufferMapper<object>.Instance;
+        var document = mapper.ToDocument(new DataPoint<object> { Data = new Named { Text = "a" } });
+        Assert.True(document["Data"]["_type"].IsString);
+
+        Assert.Throws<LiteException>(() => mapper.ToObject<DataPoint<object>>(document));
+    }
+
     private static void AssertSameDocument<T>(T item)
     {
         Assert.Equal(BsonMapper.Global.ToDocument(item).ToString(),
@@ -174,27 +188,18 @@ public sealed class EdgeBufferMapperTests : IDisposable
         return points;
     }
 
-    private void CopyOldFiles()
-    {
-        var source = Path.Combine(AppContext.BaseDirectory, "TestData", "EdgeBuffer");
-        foreach (var file in Directory.GetFiles(source))
-        {
-            File.Copy(file, Path.Combine(_folder, Path.GetFileName(file)));
-        }
-
-        // The metadata names the folder in which the files were written.
-        using var database = new LiteDatabase(Path.Combine(_folder, Constants.MetaDataDatabaseName));
-        var chunks = database.GetCollection(nameof(ChunkMetadata));
-        foreach (var chunk in chunks.FindAll().ToList())
-        {
-            chunk["FileName"] = Path.Combine(_folder, chunk["_id"].AsGuid + Constants.DatabaseExtension);
-            chunks.Update(chunk);
-        }
-    }
-
+    /// <summary>
+    ///     Only for <see cref="ClassInsideTheData_UsedByTwoThreadsAtOnce_IsStoredCompletely" />: the mapper keeps a mapping
+    ///     for the whole process, so a test that uses this class before leaves that one nothing to hold.
+    /// </summary>
     public sealed class Late
     {
         public string? First { get; init; }
         public string? Second { get; init; }
+    }
+
+    public sealed class Named
+    {
+        public string? Text { get; init; }
     }
 }
