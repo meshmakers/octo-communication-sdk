@@ -18,7 +18,7 @@ namespace Sdk.Common.Tests.EtlDataPipeline.Nodes.Buffering;
 using Data = Dictionary<string, BsonValue>;
 
 /// <summary>
-///     AB#11916: field names in the data have no meaning for the edge buffer. Real <c>BufferData</c> node, real buffer
+///     AB#11916: the field name <c>_type</c> has no meaning for the edge buffer. Real <c>BufferData</c> node, real buffer
 ///     files and the real node that flushes them.
 /// </summary>
 public sealed class BufferFieldNameTests : IDisposable

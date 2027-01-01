@@ -158,7 +158,7 @@ public sealed class EdgeBufferMapperTests : IDisposable
     public void NameOfATypeInADocument_IsNotUsed()
     {
         var mapper = EdgeBufferMapper<object>.Instance;
-        var document = mapper.ToDocument(new DataPoint<object> { Data = new Late { First = "a" } });
+        var document = mapper.ToDocument(new DataPoint<object> { Data = new Named { Text = "a" } });
         Assert.True(document["Data"]["_type"].IsString);
 
         Assert.Throws<LiteException>(() => mapper.ToObject<DataPoint<object>>(document));
@@ -188,9 +188,18 @@ public sealed class EdgeBufferMapperTests : IDisposable
         return points;
     }
 
+    /// <summary>
+    ///     Only for <see cref="ClassInsideTheData_UsedByTwoThreadsAtOnce_IsStoredCompletely" />: the mapper keeps a mapping
+    ///     for the whole process, so a test that uses this class before leaves that one nothing to hold.
+    /// </summary>
     public sealed class Late
     {
         public string? First { get; init; }
         public string? Second { get; init; }
+    }
+
+    public sealed class Named
+    {
+        public string? Text { get; init; }
     }
 }

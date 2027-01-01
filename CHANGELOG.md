@@ -9,10 +9,11 @@ collect under `Unreleased` until the next communication release train.
 
 - AB#11916: a data point with a text field named `_type` at its top level (in upper or lower case) is delivered by
   `BufferData@1`. Before, neither that data point nor any other of its chunk was sent, and in a chunk above 1000 data
-  points the first ones were sent again with every flush. The edge buffer now gives no field name a meaning of its own.
-  The file format is unchanged: existing buffer files are read as before, and a chunk that is held back for this reason is
-  sent with the first flush after the update. The durable entry store was not affected. Two names that differ only in
-  upper and lower case still become one field.
+  points the first ones were sent again with every flush. The edge buffer now gives the field name `_type` no meaning
+  of its own. The file format is unchanged: existing buffer files are read as before, and a chunk that is held back for
+  this reason is sent with the first flush after the update. The durable entry store was not affected. Not changed: a data
+  point with a field `_Id`, `_ID` or `_iD` at its top level is still not stored, and two names that differ only in upper
+  and lower case still become one field.
 
 - AB#11912: two edge buffers in one process no longer lose data points right after the start. LiteDB maps a stored type
   on its first use, and a second thread could use that mapping while it was incomplete: a data point was then stored
