@@ -150,9 +150,7 @@ public class SecretRedactionTests(ServiceCollectionFixture fixture) : IClassFixt
     [Fact]
     public async Task SetPipelineExecutionResult_MasksRegisteredValues()
     {
-        var properties = new Dictionary<string, object?>();
         var etlContext = A.Fake<IEtlContext>();
-        A.CallTo(() => etlContext.Properties).Returns(properties);
         using var dataContext = new DataContextImpl(JsonDocument.Parse(
             $$$"""{"result":{"user":"svc","password":"{{{Secret}}}"}}"""));
         var root = NodeContext.CreateRootNodeContext(fixture.Services.BuildServiceProvider(),
@@ -164,7 +162,7 @@ public class SecretRedactionTests(ServiceCollectionFixture fixture) : IClassFixt
         await new SetPipelineExecutionResultNode(A.Fake<NodeDelegate>(), etlContext)
             .ProcessObjectAsync(dataContext, nodeContext);
 
-        var stored = (string)properties[SetPipelineExecutionResultNode.ExecutionResultPropertyKey]!;
+        var stored = etlContext.PipelineExecutionResult!;
         Assert.DoesNotContain(Secret, stored);
         Assert.Equal("""{"user":"svc","password":"***"}""", stored);
     }

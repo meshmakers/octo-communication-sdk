@@ -29,11 +29,6 @@ public record SetPipelineExecutionResultNodeConfiguration : PathNodeConfiguratio
 [NodeConfiguration(typeof(SetPipelineExecutionResultNodeConfiguration))]
 public class SetPipelineExecutionResultNode(NodeDelegate next, IEtlContext etlContext) : IPipelineNode
 {
-    /// <summary>
-    /// Key used to store the execution result in <see cref="IEtlContext.Properties"/>.
-    /// </summary>
-    public const string ExecutionResultPropertyKey = "PipelineExecutionResult";
-
     /// <inheritdoc />
     public async Task ProcessObjectAsync(IDataContext dataContext, INodeContext nodeContext)
     {
@@ -59,7 +54,7 @@ public class SetPipelineExecutionResultNode(NodeDelegate next, IEtlContext etlCo
             serialized = serialized.Substring(0, config.MaxLength);
         }
 
-        etlContext.Properties[ExecutionResultPropertyKey] = serialized;
+        etlContext.PipelineExecutionResult = serialized;
 
         nodeContext.Info("Pipeline execution result set ({0} characters)", serialized.Length);
 

@@ -5,6 +5,18 @@ collect under `Unreleased` until the next communication release train.
 
 ## [Unreleased]
 
+### Security
+
+- AB#10113: a run could report the result (`OutputData`) of another run. A run now only reports a result that it wrote
+  itself; it is kept in `IEtlContext.PipelineExecutionResult`, which belongs to the run. A result that the run set before
+  `Fail@1` is still reported. Results that are already stored are not corrected.
+  **Breaking change:** the constant `SetPipelineExecutionResultNode.ExecutionResultPropertyKey` is removed. Read
+  `etlContext.PipelineExecutionResult` instead of `etlContext.Properties[SetPipelineExecutionResultNode.ExecutionResultPropertyKey]`.
+  A class that implements `IEtlContext` itself needs the new property; one that derives from `DefaultEtlContext` has it. A
+  FakeItEasy fake returns an empty string for it until it is set to null. Every adapter has to be rebuilt to get the fix;
+  adapters that use `Sdk.MeshAdapter` need both new packages.
+  **Limitation (AB#11914):** `SetPipelineExecutionResult@1` is not supported inside `BufferData@1`.
+
 ### Fixed
 
 - AB#11912: two edge buffers in one process no longer lose data points right after the start. LiteDB maps a stored type

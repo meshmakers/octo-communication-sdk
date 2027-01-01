@@ -70,6 +70,7 @@ public class AdapterTriggerContextTests
     {
         // Arrange: start a pipeline execution
         var etlContext = A.Fake<IEtlContext>();
+        etlContext.PipelineExecutionResult = null; // an unset string of a fake is ""
         A.CallTo(() => etlContext.Properties)
             .Returns(new Dictionary<string, object?>());
 
@@ -108,12 +109,8 @@ public class AdapterTriggerContextTests
     public async Task EndExecutePipelineAsync_WithExecutionResult_ReportsOutputData()
     {
         // Arrange
-        var properties = new Dictionary<string, object?>
-        {
-            [SetPipelineExecutionResultNode.ExecutionResultPropertyKey] = "{\"data\":\"test\"}"
-        };
         var etlContext = A.Fake<IEtlContext>();
-        A.CallTo(() => etlContext.Properties).Returns(properties);
+        etlContext.PipelineExecutionResult = "{\"data\":\"test\"}";
 
         A.CallTo(() => _contextCreatorService.CreateEtlContext<IEtlContext>(
                 A<PipelineRegistration>._, A<ExecutePipelineOptions>._, A<Guid>._))
@@ -132,7 +129,7 @@ public class AdapterTriggerContextTests
         // Act
         await _sut.EndExecutePipelineAsync(executionId);
 
-        // Assert: output data from etlContext.Properties is passed to reporter
+        // Assert: the result of the run's own context is passed to reporter
         A.CallTo(() => _executionReporter.ReportExecutionEndAsync(
                 executionId,
                 PipelineExecutionStatus.Completed,
@@ -201,6 +198,7 @@ public class AdapterTriggerContextTests
     {
         // Arrange
         var etlContext = A.Fake<IEtlContext>();
+        etlContext.PipelineExecutionResult = null; // an unset string of a fake is ""
         A.CallTo(() => etlContext.Properties)
             .Returns(new Dictionary<string, object?>());
 
@@ -246,6 +244,7 @@ public class AdapterTriggerContextTests
         // AB#8037: a write the database did not acknowledge may be on the primary; the controller must learn that as a
         // structured kind so a pipeline method answers METHOD_OUTCOME_UNKNOWN, not METHOD_HANDLER_FAILED
         var etlContext = A.Fake<IEtlContext>();
+        etlContext.PipelineExecutionResult = null; // an unset string of a fake is ""
         A.CallTo(() => etlContext.Properties).Returns(new Dictionary<string, object?>());
         A.CallTo(() => _contextCreatorService.CreateEtlContext<IEtlContext>(
                 A<PipelineRegistration>._, A<ExecutePipelineOptions>._, A<Guid>._))

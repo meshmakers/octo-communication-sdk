@@ -65,6 +65,9 @@ public class DefaultEtlContext : IEtlContext
     public IDictionary<string, object?> Properties { get; }
 
     /// <inheritdoc />
+    public string? PipelineExecutionResult { get; set; }
+
+    /// <inheritdoc />
     public IGlobalConfiguration GlobalConfiguration { get; }
 
     /// <inheritdoc />

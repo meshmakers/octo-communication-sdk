@@ -61,6 +61,7 @@ public class EtlContextAccessorTests(DataPipelineFixture fixture) : IClassFixtur
         public RtEntityId PipelineRtEntityId { get; } = default;
         public DateTime? ExternalReceivedDateTime { get; } = null;
         public IDictionary<string, object?> Properties { get; } = new Dictionary<string, object?>();
+        public string? PipelineExecutionResult { get; set; }
 
         public IGlobalConfiguration GlobalConfiguration { get; } =
             new GlobalConfiguration(new List<ConfigurationDto>());

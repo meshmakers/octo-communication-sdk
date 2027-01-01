@@ -46,6 +46,16 @@ public interface IEtlContext
     IDictionary<string, object?> Properties { get; } 
     
     /// <summary>
+    /// Gets or sets the result this run reports at its end (<c>OutputData</c>), as JSON text. Null when the run set none.
+    /// </summary>
+    /// <remarks>
+    /// It belongs to this run only and is never part of <see cref="Properties" />. Without a default implementation on
+    /// purpose, so that a context that does not hold it fails at build time. <c>SetPipelineExecutionResult@1</c> is not
+    /// supported inside <c>BufferData@1</c>.
+    /// </remarks>
+    string? PipelineExecutionResult { get; set; }
+
+    /// <summary>
     /// Gets the global configuration for the pipeline
     /// </summary>
     IGlobalConfiguration GlobalConfiguration { get; }
