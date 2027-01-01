@@ -3,7 +3,6 @@ using Meshmakers.Octo.ConstructionKit.Contracts;
 using Meshmakers.Octo.Sdk.Common.EtlDataPipeline.Debugger;
 using Meshmakers.Octo.Sdk.Common.EtlDataPipeline.Execution;
 using Meshmakers.Octo.Sdk.Common.EtlDataPipeline.Nodes;
-using Meshmakers.Octo.Sdk.Common.EtlDataPipeline.Nodes.Loads;
 using Meshmakers.Octo.Sdk.Common.Services;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -225,22 +224,14 @@ internal class AdapterTriggerContext(
             // Report execution end to communication controller
             if (_executionReporter != null)
             {
-                // Only include OutputData if explicitly set by SetPipelineExecutionResult node
-                string? outputData = null;
-                if (etlContext?.Properties.TryGetValue(
-                        SetPipelineExecutionResultNode.ExecutionResultPropertyKey, out var resultValue) == true
-                    && resultValue is string resultString)
-                {
-                    outputData = resultString;
-                }
-
                 await _executionReporter.ReportExecutionEndAsync(
                     pipelineExecutionId,
                     status,
                     completedAt,
                     durationMs,
                     errorMessage,
-                    outputData,
+                    // Only what a SetPipelineExecutionResult node of this run stored
+                    etlContext?.PipelineExecutionResult,
                     failureKind);
             }
 

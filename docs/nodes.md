@@ -260,6 +260,20 @@ Tests: `LoggerNodeTests` (node behaviour, limits, redaction, braces, invalid con
 `LoggerNodeConfigurationTests` (YAML/JSON, schema, FormatString@1 → Logger@1 pipeline run, default
 interface members, Studio debug log).
 
+## `SetPipelineExecutionResult@1` stores the result of the run
+
+`SetPipelineExecutionResultNode` writes the value at `path` as JSON text to `IEtlContext.PipelineExecutionResult`. The
+trigger context reports it as `OutputData` at the end of the run, whatever its end status.
+
+- **A run only reports a result that it wrote itself.** Without the node, or when `path` holds nothing, the run
+  reports none. The controller builds the answer of a CK method call from the same value.
+- **Limitation:** `SetPipelineExecutionResult@1` is not supported inside `BufferData@1`.
+- **Never put a value of one run into `IEtlContext.Properties`:** all runs of a pipeline registration share that dictionary.
+  It is for what has to outlive a run, such as limits and statistics.
+- `PipelineExecutionResult` has no default implementation, so a context that implements `IEtlContext` itself has to hold it.
+
+Tests: `PipelineExecutionResultPerRunTests` (with the real context creator).
+
 ## `Fail@1` ends a run as failed on purpose
 
 `FailNode` (`Nodes/Control/FailNode.cs`) throws `PipelineFailedOnPurposeException`, a
