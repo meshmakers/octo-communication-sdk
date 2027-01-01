@@ -14,11 +14,11 @@ public class LiteDbFileFactoryTests
             var factory = new LiteDbFileFactory();
             var fileName = Path.Combine(folder.FullName, "chunk.db");
             var other = Path.Combine(folder.FullName, "other.db");
-            factory.Create(other).Dispose();
+            factory.Create(other, BsonMapper.Global).Dispose();
 
             // The names LiteDB really uses, read while the database is open.
             string[] files;
-            using (var database = factory.Create(fileName))
+            using (var database = factory.Create(fileName, BsonMapper.Global))
             {
                 database.GetCollection("c").Insert(new BsonDocument { ["_id"] = 1 });
                 files = Directory.GetFiles(folder.FullName, "chunk*");

@@ -7,7 +7,7 @@ namespace Meshmakers.Octo.Sdk.Common.EtlDataPipeline.Nodes.Buffering.EdgeBuffer;
 /// </summary>
 internal interface ILiteDBFactory
 {
-    LiteDatabase Create(string fileName);
+    LiteDatabase Create(string fileName, BsonMapper mapper);
     void Delete(string fileName);
 }
 
@@ -16,7 +16,7 @@ internal interface ILiteDBFactory
 /// </summary>
 internal class LiteDbFileFactory : ILiteDBFactory
 {
-    public LiteDatabase Create(string fileName)
+    public LiteDatabase Create(string fileName, BsonMapper mapper)
     {
         var folderPath = Path.GetDirectoryName(fileName);
         if (folderPath == null)
@@ -29,7 +29,7 @@ internal class LiteDbFileFactory : ILiteDBFactory
             Directory.CreateDirectory(folderPath);
         }
 
-        return new LiteDatabase("FileName=" + fileName + ";Mode=Exclusive");
+        return new LiteDatabase("FileName=" + fileName + ";Mode=Exclusive", mapper);
     }
 
     public void Delete(string fileName)
@@ -60,9 +60,9 @@ internal class LiteDbFileFactory : ILiteDBFactory
 /// </summary>
 internal class LiteDbInMemoryFactory : ILiteDBFactory
 {
-    public LiteDatabase Create(string fileName)
+    public LiteDatabase Create(string fileName, BsonMapper mapper)
     {
-        return new LiteDatabase("Filename=:memory:");
+        return new LiteDatabase("Filename=:memory:", mapper);
     }
 
     public void Delete(string fileName)

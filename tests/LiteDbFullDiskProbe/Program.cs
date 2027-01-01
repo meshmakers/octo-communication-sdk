@@ -14,6 +14,11 @@ using LiteDbFullDiskProbe;
 using Meshmakers.Octo.Sdk.Common.EtlDataPipeline.Nodes.Buffering.EdgeBuffer;
 using Microsoft.Extensions.Options;
 
+if (args[0].StartsWith("mapping-"))
+{
+    return FirstMapping.Run(args[0], args[1]);
+}
+
 const string key = "tenant/pipeline";
 var logger = new LastErrorLogger();
 var folder = args[1] == "memory" ? "" : args[1];

@@ -52,6 +52,7 @@
 
     <ItemGroup>
         <None Update="TestData\Gzip\**" CopyToOutputDirectory="PreserveNewest" />
+        <None Update="TestData\EdgeBuffer\**" CopyToOutputDirectory="PreserveNewest" />
     </ItemGroup>
 
 </Project>
